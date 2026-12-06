@@ -1,20 +1,35 @@
 /* Brand logo in the header. Kept out of style.css so the loader sync bot can't overwrite it. */
-.nav-logo { display: inline-flex; align-items: center; gap: 10px; }
-.nav-logo img { width: 32px; height: 32px; display: block; }
+.nav-logo { display: inline-flex; align-items: center; }
+.nav-logo img { width: 32px; height: 32px; display: block; margin-right: 10px; }
 
-/* Mobile: keep the nav visible. style.css hides .nav-links under 768px with no menu button,
-   so show the links as a swipeable row under the logo instead. */
+/* Mobile menu button (added by js/brand.js). style.css hides .nav-links under 768px. */
+.nav-toggle { display: none; }
 @media (max-width: 768px) {
-  .nav { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 4px; }
-  .nav-links {
-    display: flex;
-    gap: 1.25rem;
-    width: 100%;
-    overflow-x: auto;
-    white-space: nowrap;
-    padding: 8px 0 10px;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+  .nav-toggle {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 44px;
+    height: 44px;
+    padding: 10px;
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
   }
-  .nav-links::-webkit-scrollbar { display: none; }
+  .nav-toggle span { display: block; height: 2px; background: var(--text); border-radius: 2px; }
+  .site-header.nav-open .nav-links {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    position: absolute;
+    top: 60px;
+    left: 0;
+    right: 0;
+    background: rgba(13, 13, 15, 0.98);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 24px 16px;
+  }
+  .site-header.nav-open .nav-links a { display: block; padding: 12px 0; font-size: 1.05rem; }
 }
