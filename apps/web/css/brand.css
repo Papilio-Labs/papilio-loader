@@ -1,0 +1,20 @@
+/* Brand logo in the header. Kept out of style.css so the loader sync bot can't overwrite it. */
+.nav-logo { display: inline-flex; align-items: center; gap: 10px; }
+.nav-logo img { width: 32px; height: 32px; display: block; }
+
+/* Mobile: keep the nav visible. style.css hides .nav-links under 768px with no menu button,
+   so show the links as a swipeable row under the logo instead. */
+@media (max-width: 768px) {
+  .nav { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 4px; }
+  .nav-links {
+    display: flex;
+    gap: 1.25rem;
+    width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+    padding: 8px 0 10px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nav-links::-webkit-scrollbar { display: none; }
+}
