@@ -290,6 +290,31 @@ The server provides these MCP tools:
 - `flash_device_ota`: Upload through HTTP only after positively identifying the
   resident loader (optional USB-assisted entry must be explicitly requested)
 
+### Watching and operating a running board (desktop app)
+These let an AI agent read the board's debug output and use its on-screen menu
+with no screen and no keyboard attached. They need FPGA-Companion WiFi logging
+(UDP broadcast on port 7777) and, for the keyboard tools, a Companion build with
+`POST /type` (branch `feature/net-keyboard` or later).
+
+- `wifi_log_start` / `wifi_log_stop`: Hold or release the UDP 7777 capture. The
+  last 5000 lines are kept with sequence number, time and sending board IP.
+  The other tools below start capture on first use.
+- `wifi_log_read`: Read captured lines (newest by default). Pass the returned
+  `next_seq` as `since_seq` to follow the log. Filter with `grep` (regex) and
+  `source_ip`. The result also lists which board IPs are logging.
+- `wifi_log_wait`: Wait up to `timeout_ms` for a line matching a regex, and
+  return it with the lines before it.
+- `board_send_keys`: Type text and `{tokens}` on the running core (`{enter}`,
+  `{space}`, `{osd}`, `{show}`, `{hide}`, `{up}`, `{down}`, `{left}`, `{right}`,
+  `{pgup}`, `{pgdn}`, `{select}`). Returns the WiFi log lines from the next
+  `settle_ms`.
+- `board_osd`: Show, hide, toggle or navigate the OSD and return its `MNU:` log
+  lines. `MNU: drawing '<title>'` names the open menu, and `[selected]` marks the
+  highlighted row or file.
+
+Example agent loop: `board_osd(ip, "show")` → read the rows → `board_osd(ip,
+"down", repeat=2)` → `board_osd(ip, "select")` → `wifi_log_wait(pattern="loading image")`.
+
 ### Legacy Python-package OTA Usage Examples
 
 **Discover devices on network:**
