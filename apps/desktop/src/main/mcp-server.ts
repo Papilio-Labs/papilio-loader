@@ -40,6 +40,8 @@ import {
   serialPortIdentity,
   type NodeSerialPortInfo,
 } from "./node-serial-adapter.js";
+import { registerBoardTools } from "./board-tools.js";
+import { wifiLogManager, type WifiLogManager } from "./wifi-log.js";
 
 const RETROCADE_VID = "303a";
 const RETROCADE_PID = "1001";
@@ -48,6 +50,9 @@ const DEFAULT_APP_ID = "papilio-loader";
 
 export interface McpServerOptions {
   appDataRoot?: string;
+  // WiFi log capture shared by the board tools. Defaults to the process-wide
+  // singleton, which the Loader's WiFi log window also uses.
+  wifiLog?: WifiLogManager;
 }
 
 function getDefaultAppDataRoot(): string {
@@ -919,6 +924,8 @@ export function createServer(options: McpServerOptions = {}): McpServer {
       return textResult({ ip, available: await checkDeviceIp(ip, port) });
     }
   );
+
+  registerBoardTools(server, options.wifiLog ?? wifiLogManager);
 
   return server;
 }
