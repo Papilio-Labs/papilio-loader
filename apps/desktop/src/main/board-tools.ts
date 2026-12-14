@@ -30,7 +30,8 @@ const KEYS_GRAMMAR = [
   "{enter} {space} (both select the highlighted entry while the OSD is open), {osd} (toggle OSD, like F12),",
   "{show} {hide} {up} {down} {left} {right} {pgup} {pgdn} {select}.",
   "C64 core: letters are typed unshifted (they show as uppercase), '\"' is sent as Shift+2, and supported",
-  "symbols are , . / - = ; : *. Other characters are skipped. Example: 'LOAD\"*\",8,1{enter}'.",
+  "symbols are , . / - = ; : * and the shifted digits ! # $ % & ' ( ) (needs Companion 06bd809+ for those).",
+  "Other characters are skipped. Examples: 'LOAD\"*\",8,1{enter}', 'LOAD\"$\",8{enter}' then 'LIST{enter}'.",
 ].join(" ");
 
 function text(value: unknown) {
