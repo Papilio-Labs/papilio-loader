@@ -1,5 +1,7 @@
 """Binary file type detection for ESP32 and FPGA files."""
 
+from .gowin_fs import is_gowin_fs_text
+
 def detect_binary_type(file_content: bytes) -> dict:
     """
     Detect if a binary file is ESP32 firmware or FPGA bitstream.
@@ -28,6 +30,14 @@ def detect_binary_type(file_content: bytes) -> dict:
             "reason": "ESP32 image magic byte (0xE9) detected at start"
         }
     
+    # Gowin .fs text bitstream ("//" comments, then '0'/'1' lines)
+    if is_gowin_fs_text(file_content):
+        return {
+            "type": "fpga",
+            "confidence": "high",
+            "reason": "Gowin .fs text bitstream detected"
+        }
+
     # FPGA bitstream detection (Gowin)
     # Gowin bitstreams typically start with many 0xFF bytes (padding)
     # followed by sync pattern

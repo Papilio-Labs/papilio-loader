@@ -36,7 +36,7 @@ See [DESKTOP_APP.md](documentation/DESKTOP_APP.md) for installation and usage in
 - **Dual Programming Tools**: 
   - Official esptool for ESP32 programming (safe and stable)
   - pesptool (GadgetFactory fork) for FPGA programming only
-- **Gowin FPGA Support**: Flash Papilio boards (Gowin FPGA) with .bin files via pesptool
+- **Gowin FPGA Support**: Flash Papilio boards (Gowin FPGA) with .fs or .bin bitstreams (a .fs is packed to .bin bytes before upload)
 - **ESP32 Support**: Flash ESP32 devices with bin/elf files using official esptool, supports multi-partition flashing
 
 ## Quick Start

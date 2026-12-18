@@ -147,14 +147,14 @@
       <details class="flash-advanced" id="loader-advanced">
         <summary>Flash a different bitstream instead</summary>
         <p class="flash-step-desc">
-          Only Gowin's headerless <strong>.bin</strong> ("Binary File") bitstream export is
-          supported — <strong>.fs</strong> exports aren't parsed by the firmware yet.
+          Choose a Gowin <strong>.fs</strong> bitstream or a <strong>.bin</strong> ("Binary File")
+          export. A .fs is converted to .bin bytes before upload.
           <em>Recovery</em> requires a known IP (WiFi OTA only for now).
         </p>
         <div class="flash-row">
           <label class="file-picker">
-            <input type="file" id="fpga-file" accept=".bin">
-            <span id="fpga-file-label">Choose bitstream .bin&hellip;</span>
+            <input type="file" id="fpga-file" accept=".fs,.bin">
+            <span id="fpga-file-label">Choose bitstream .fs or .bin&hellip;</span>
           </label>
           <select id="fpga-target">
             <option value="/fpga-update">SPI Flash (persistent)</option>
