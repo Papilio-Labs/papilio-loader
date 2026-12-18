@@ -20,6 +20,8 @@ import {
   recoverIntoLoader,
   createBrowserXhrPoster,
   detectBinaryImageType,
+  normalizeFpgaImage,
+  isFpgaBitstreamFilename,
   seedBootSelectionInMergedImage,
   provisionMergedImage,
   resetEsp32ForIp,
@@ -503,9 +505,17 @@ export function initFlashPage(doc = document) {
 
   els.fpgaFile.addEventListener("change", async () => {
     const file = els.fpgaFile.files[0];
-    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .bin…";
-    fpgaImageType = file ? detectBinaryImageType(new Uint8Array(await file.arrayBuffer())) : null;
-    if (file && fpgaImageType !== "fpga") setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
+    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .fs or .bin…";
+    fpgaImageType = null;
+    if (file) {
+      try {
+        fpgaImageType = detectBinaryImageType(await readFpgaFile(file));
+        if (fpgaImageType !== "fpga") setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
+      } catch (err) {
+        fpgaImageType = "unknown";
+        setStatus(els.statusFpga, err.message, "error");
+      }
+    }
     updateFlashFpgaEnabled();
   });
 
@@ -531,13 +541,16 @@ export function initFlashPage(doc = document) {
     if (els.btnLoadRom) els.btnLoadRom.disabled = !(deviceIp && bundledA2600Rom);
   }
 
-  // The firmware streams the uploaded bytes verbatim to flash or JTAG SRAM —
-  // it never strips Gowin's ASCII comment header, so only headerless .bin
-  // ("Binary File" export) works.
+  // The firmware streams the uploaded bytes verbatim to flash or JTAG SRAM,
+  // so a Gowin .fs (ASCII '0'/'1' text) is packed into .bin bytes here first.
+  async function readFpgaFile(file) {
+    return normalizeFpgaImage(new Uint8Array(await file.arrayBuffer()));
+  }
+
   function validateFpgaFileTarget(file, target) {
     if (!file || target === "/fpga-recover") return null;
-    if (!/\.bin$/i.test(file.name)) {
-      return "Only .bin (Gowin \"Binary File\") bitstreams are supported right now — .fs files are not yet parsed by the firmware.";
+    if (!isFpgaBitstreamFilename(file.name)) {
+      return "Choose a Gowin bitstream: a .fs file or a .bin (\"Binary File\") export.";
     }
     return null;
   }
@@ -853,8 +866,8 @@ export function initFlashPage(doc = document) {
     setStatus(els.statusFpga, "Uploading to board…");
 
     try {
-      const body = isRecovery ? new ArrayBuffer(0) : await file.arrayBuffer();
-      if (!isRecovery && detectBinaryImageType(new Uint8Array(body)) !== "fpga") {
+      const body = isRecovery ? new Uint8Array(0) : await readFpgaFile(file);
+      if (!isRecovery && detectBinaryImageType(body) !== "fpga") {
         setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
         return;
       }
@@ -871,7 +884,7 @@ export function initFlashPage(doc = document) {
         const serialTarget = SERIAL_FPGA_TARGET[target];
         if (!serialTarget) throw new Error("This target has no USB serial equivalent yet — use WiFi OTA.");
         setStatus(els.statusFpga, "Flashing over USB serial (slower than WiFi)…");
-        await flashFpgaOverSerial(serialPort, reader, serialTarget, new Uint8Array(body), updateFpgaProgress);
+        await flashFpgaOverSerial(serialPort, reader, serialTarget, body, updateFpgaProgress);
         await resumeAppAfterFpga();
         log("FPGA write complete; user app resume requested.");
         usedPath = "serial";

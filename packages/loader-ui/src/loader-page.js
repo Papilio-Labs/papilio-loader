@@ -28,6 +28,8 @@ import {
   classifyBootLogLine,
   identifyDeviceText,
   detectBinaryImageType,
+  normalizeFpgaImage,
+  isFpgaBitstreamFilename,
 } from "@papilio-loader/flasher-core";
 import { makeLogger, setStatus } from "./dom.js";
 import { initSavedFiles } from "./saved-files.js";
@@ -808,7 +810,7 @@ export function initLoaderPage(doc = document, win = window) {
 
   els.fpgaFile.addEventListener("change", () => {
     const file = els.fpgaFile.files[0];
-    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .bin…";
+    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .fs or .bin…";
     validateSelectedFile(file, "fpga").then((type) => {
       fpgaImageType = type;
       updateFlashFpgaEnabled();
@@ -821,10 +823,16 @@ export function initLoaderPage(doc = document, win = window) {
 
   function validateFpgaFile(file) {
     if (!file) return null;
-    if (!/\.bin$/i.test(file.name)) {
-      return "Only .bin (Gowin \"Binary File\") bitstreams are supported — .fs files are not yet parsed by the firmware.";
+    if (!isFpgaBitstreamFilename(file.name)) {
+      return "Choose a Gowin bitstream: a .fs file or a .bin (\"Binary File\") export.";
     }
     return null;
+  }
+
+  // The firmware streams the uploaded bytes verbatim, so a Gowin .fs (ASCII
+  // '0'/'1' text) is packed into .bin bytes here before upload.
+  async function readFpgaFile(file) {
+    return normalizeFpgaImage(new Uint8Array(await file.arrayBuffer()));
   }
 
   async function validateSelectedFile(file, expectedType) {
@@ -834,7 +842,14 @@ export function initLoaderPage(doc = document, win = window) {
       setStatus(expectedType === "fpga" ? els.statusFpga : els.statusEsp32, extensionError, "error");
       return "unknown";
     }
-    const type = detectBinaryImageType(new Uint8Array(await file.arrayBuffer()));
+    let type;
+    try {
+      const data = expectedType === "fpga" ? await readFpgaFile(file) : new Uint8Array(await file.arrayBuffer());
+      type = detectBinaryImageType(data);
+    } catch (err) {
+      setStatus(els.statusFpga, err.message, "error");
+      return "unknown";
+    }
     if (type !== expectedType) {
       const label = expectedType === "fpga" ? "a Gowin FPGA bitstream" : "ESP32 firmware";
       setStatus(expectedType === "fpga" ? els.statusFpga : els.statusEsp32, `Selected file is not ${label}.`, "error");
@@ -862,8 +877,8 @@ export function initLoaderPage(doc = document, win = window) {
     updateFpgaProgress(0, 1);
 
     try {
-      const body = await file.arrayBuffer();
-      if (detectBinaryImageType(new Uint8Array(body)) !== "fpga") {
+      const body = await readFpgaFile(file);
+      if (detectBinaryImageType(body) !== "fpga") {
         setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
         return;
       }
@@ -877,7 +892,7 @@ export function initLoaderPage(doc = document, win = window) {
         await stopSerialListener();
         awaitingReconnect = false;
       } else {
-        await flashFpgaOverSerial(serialPort, reader, "flash", new Uint8Array(body), updateFpgaProgress);
+        await flashFpgaOverSerial(serialPort, reader, "flash", body, updateFpgaProgress);
         await resumeAppAfterFpga();
         await stopSerialListener();
         awaitingReconnect = false;
