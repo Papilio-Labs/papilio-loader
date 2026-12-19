@@ -1,7 +1,11 @@
 # electron-builder.yml — packaging config for the Papilio Loader desktop app.
-# NSIS installer on Windows (matches the existing PyInstaller/Inno Setup
-# installer's target audience), targets that don't need code signing set up
-# yet (left for a follow-up once a cert is available).
+# Release builds run in .github/workflows/release.yml on a native runner per
+# OS/arch (serialport is a native module, so each target is rebuilt against
+# Electron on its own platform). Local Windows builds via build.py still work.
+#
+# Signing: Windows is unsigned for now. macOS is signed + notarized only when
+# the Apple secrets are configured in CI; otherwise the workflow ad-hoc signs
+# and labels the DMG "-unsigned" (see documentation/DESKTOP_RELEASES.md).
 appId: com.papiliolabs.papilioloader
 productName: Papilio Loader
 directories:
@@ -26,15 +30,47 @@ win:
       arch:
         - x64
   icon: build/icon.ico
+  # Keep the existing download name ("Papilio Loader Setup x.y.z.exe", shown
+  # on GitHub as Papilio.Loader.Setup.x.y.z.exe) so website links keep working.
+  artifactName: "${productName} Setup ${version}.${ext}"
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
 mac:
+  # Arch is chosen per CI job (--arm64 on Apple Silicon, --x64 on Intel) so
+  # each DMG carries only its own native serialport binding.
   target: dmg
   icon: build/icon.icns
   category: public.app-category.developer-tools
+  artifactName: "Papilio-Loader-${version}-mac-${arch}.${ext}"
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # Turned on from CI (-c.mac.notarize=true) only when Apple credentials exist.
+  notarize: false
+dmg:
+  artifactName: "Papilio-Loader-${version}-mac-${arch}.${ext}"
 linux:
-  target: AppImage
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
   icon: build/icon.png
   category: Development
+  executableName: papilio-loader
+  artifactName: "Papilio-Loader-${version}-linux-${arch}.${ext}"
+  synopsis: Program Papilio FPGA and ESP32 boards over USB and WiFi
+  description: >-
+    Papilio Loader programs Papilio FPGA boards and their ESP32-S3 companion
+    over USB serial or WiFi, keeps a library of saved bitstreams and
+    firmware, shows UDP WiFi logs, and runs a local MCP server.
+  maintainer: Papilio Labs
+deb:
+  # Serial access needs the user in the "dialout" group; the app never asks
+  # to run as root (see documentation/DESKTOP_RELEASES.md).
+  artifactName: "Papilio-Loader-${version}-linux-${arch}.${ext}"
