@@ -1,0 +1,253 @@
+name: Desktop release builds
+
+# Builds the Papilio Loader desktop app for Windows, Linux and macOS on a
+# native runner per OS/arch (serialport is a native module and must be
+# rebuilt against Electron on each platform).
+#
+#   pull_request       -> build + test every target, upload CI artifacts only
+#   workflow_dispatch  -> same, for release candidates from any branch
+#   push of a v* tag   -> build, then create a DRAFT GitHub release with all
+#                         installers and SHA256SUMS-<version>.txt. Publishing
+#                         the draft stays a manual step.
+#
+# The existing deploy-web.yml (web loader -> papilioworks.com) is untouched.
+# Signing secrets are only read on tag/manual runs, never on pull requests.
+# See documentation/DESKTOP_RELEASES.md for secrets and the release checklist.
+
+on:
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/fetch-latest-firmware.mjs"
+      - ".github/workflows/release.yml"
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prepare:
+    name: Version check, tests, firmware
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Check versions
+        id: version
+        run: |
+          set -euo pipefail
+          root=$(node -p "require('./package.json').version")
+          desktop=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$root" != "$desktop" ]; then
+            echo "::error::package.json ($root) and apps/desktop/package.json ($desktop) versions differ"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/v}"
+            if [ "$tag" != "$desktop" ]; then
+              echo "::error::Tag v$tag does not match desktop version $desktop"
+              exit 1
+            fi
+          fi
+          echo "version=$desktop" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+
+      - name: Build flasher-core
+        run: npm run build --workspace=packages/flasher-core
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Type-check desktop app
+        run: npx tsc --noEmit -p apps/desktop
+
+      # Fetch the setup/recovery firmware once so every installer in this
+      # release ships the same bytes. The manifest records source tags.
+      - name: Fetch setup firmware
+        run: node scripts/fetch-latest-firmware.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-firmware
+          path: apps/web/board-recovery/firmware/
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+            builder_args: --win nsis --x64
+            artifact: windows-x64
+          - name: Linux x64
+            # Older Ubuntu = older glibc, so the AppImage/deb run on more distros.
+            runner: ubuntu-22.04
+            builder_args: --linux AppImage deb --x64
+            artifact: linux-x64
+          - name: macOS Apple Silicon
+            runner: macos-14
+            builder_args: --mac dmg --arm64
+            artifact: mac-arm64
+          - name: macOS Intel
+            runner: macos-15-intel
+            builder_args: --mac dmg --x64
+            artifact: mac-x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-firmware
+          path: apps/web/board-recovery/firmware/
+
+      - name: Build flasher-core, web bundle and desktop app
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build --workspace=packages/flasher-core
+          npm run build --workspace=apps/web
+          npm run build --workspace=apps/desktop
+
+      - name: Decide macOS signing
+        if: runner.os == 'macOS'
+        id: macsign
+        shell: bash
+        env:
+          HAS_CERT: ${{ secrets.MAC_CSC_LINK != '' && github.event_name != 'pull_request' }}
+        run: |
+          if [ "$HAS_CERT" = "true" ]; then
+            echo "args=-c.mac.notarize=true" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            # Ad-hoc signature so the app still launches on Apple Silicon.
+            # These DMGs are test builds: Gatekeeper warns on first open.
+            echo 'args=-c.mac.identity=- -c.mac.artifactName=Papilio-Loader-${version}-mac-${arch}-unsigned.${ext} -c.dmg.artifactName=Papilio-Loader-${version}-mac-${arch}-unsigned.${ext}' >> "$GITHUB_OUTPUT"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::macOS build is unsigned (no Apple signing secrets for this run)"
+          fi
+
+      - name: Package with electron-builder
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          # Only meaningful on macOS runs where signing was chosen above.
+          CSC_LINK: ${{ steps.macsign.outputs.signed == 'true' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ steps.macsign.outputs.signed == 'true' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_API_KEY_ID: ${{ steps.macsign.outputs.signed == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ steps.macsign.outputs.signed == 'true' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY_P8: ${{ steps.macsign.outputs.signed == 'true' && secrets.APPLE_API_KEY_P8 || '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ steps.macsign.outputs.signed == 'true' && 'true' || 'false' }}
+          # Passed through env (not inlined) so bash never expands the
+          # electron-builder ${version}/${arch} macros in them.
+          BUILDER_ARGS: ${{ matrix.builder_args }}
+          MAC_ARGS: ${{ steps.macsign.outputs.args }}
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_API_KEY_P8:-}" ]; then
+            export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+            printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
+          fi
+          read -ra builder_args <<< "$BUILDER_ARGS"
+          read -ra mac_args <<< "${MAC_ARGS:-}"
+          npx electron-builder "${builder_args[@]}" ${mac_args[@]+"${mac_args[@]}"} --publish never
+
+      - name: Check macOS signature
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: apps/desktop/release
+        run: |
+          set -euo pipefail
+          app=$(find . -maxdepth 2 -name "Papilio Loader.app" -type d | head -1)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ "${{ steps.macsign.outputs.signed }}" = "true" ]; then
+            spctl --assess --type execute --verbose "$app"
+            for dmg in *.dmg; do xcrun stapler validate "$dmg"; done
+          fi
+
+      - name: List packaged files
+        shell: bash
+        working-directory: apps/desktop/release
+        run: ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loader-${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            apps/desktop/release/*Setup*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.dmg
+
+  release:
+    name: Draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: loader-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -la
+          sha256sum * > "SHA256SUMS-${{ needs.prepare.outputs.version }}.txt"
+          cat "SHA256SUMS-${{ needs.prepare.outputs.version }}.txt"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; not overwriting it."
+            exit 1
+          fi
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Papilio Loader $TAG" \
+            --notes "Draft built by CI. Add release notes, check each installer, then publish."
