@@ -44,7 +44,7 @@ export function isGowinFsText(data: Uint8Array): boolean {
  * Throws if a data line holds anything other than '0' and '1', or if the bit
  * count isn't a whole number of bytes.
  */
-export function parseGowinFs(input: Uint8Array | string): Uint8Array {
+export function parseGowinFs(input: Uint8Array | string): Uint8Array<ArrayBuffer> {
   const data = typeof input === "string" ? new TextEncoder().encode(input) : input;
   if (data.length > MAX_FS_TEXT_LENGTH) {
     throw new Error(`The .fs file is too large (${data.length} characters).`);
@@ -102,9 +102,10 @@ export function parseGowinFs(input: Uint8Array | string): Uint8Array {
 
 /**
  * Return the bytes to upload for an FPGA image: a .fs file is packed into
- * binary, and anything else (a Gowin .bin) is returned unchanged.
+ * binary, and anything else (a Gowin .bin) is returned unchanged. Generic so
+ * an ArrayBuffer-backed input stays usable as a fetch/XHR BodyInit.
  */
-export function normalizeFpgaImage(data: Uint8Array): Uint8Array {
+export function normalizeFpgaImage<T extends ArrayBufferLike>(data: Uint8Array<T>): Uint8Array<T> | Uint8Array<ArrayBuffer> {
   return isGowinFsText(data) ? parseGowinFs(data) : data;
 }
 
