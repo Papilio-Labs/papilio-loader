@@ -6,7 +6,7 @@ from pathlib import Path
 import aiohttp
 from typing import Optional
 
-from ..gowin_fs import normalize_fpga_image
+from ..gowin_fs import read_fpga_image
 
 
 async def flash_esp_ota(ip: str, file_path: str, port: int = 3232) -> str:
@@ -95,7 +95,10 @@ async def _flash_ota(
             firmware_data = f.read()
         if device_type != "ESP32":
             # The board takes packed bytes, so a Gowin .fs is converted first.
-            firmware_data = normalize_fpga_image(firmware_data)
+            try:
+                firmware_data = read_fpga_image(file_path_obj)
+            except ValueError as e:
+                return json.dumps({"success": False, "error": str(e)}, indent=2)
             file_size = len(firmware_data)
         
         # Construct URL

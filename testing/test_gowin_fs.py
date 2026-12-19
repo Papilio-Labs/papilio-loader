@@ -10,6 +10,7 @@ from papilio_loader_mcp.gowin_fs import (
     is_gowin_fs_text,
     normalize_fpga_image,
     parse_gowin_fs,
+    read_fpga_image,
 )
 
 SAMPLE_BIN = Path(__file__).parent / "fpga_gateware_hdmi_test.bin"
@@ -56,6 +57,29 @@ def test_rejects_bad_characters_and_partial_bytes():
             assert words in str(e)
         else:
             raise AssertionError(f"{bad!r} should be rejected")
+
+
+
+def test_detector_classifies_the_packed_bytes():
+    esp32 = bytes([0xE9]) + bytes(range(63))
+    assert detect_binary_type(to_fs(esp32))["type"] == "esp32"
+    assert detect_binary_type(b"//header\n0101\n01x1\n" + b"0" * 64)["type"] == "unknown"
+
+
+def test_fs_named_file_is_always_parsed(tmp_path=None):
+    import tempfile
+    folder = Path(tmp_path or tempfile.mkdtemp())
+    bad = folder / "bad.fs"
+    bad.write_bytes(b"x1111111\n" * 8)
+    try:
+        read_fpga_image(bad)
+    except ValueError as e:
+        assert "Line 1" in str(e)
+    else:
+        raise AssertionError("a malformed .fs should be rejected")
+    good = folder / "good.bin"
+    good.write_bytes(SAMPLE_BIN.read_bytes())
+    assert read_fpga_image(good) == SAMPLE_BIN.read_bytes()
 
 
 if __name__ == "__main__":

@@ -56,5 +56,13 @@ def normalize_fpga_image(data: bytes) -> bytes:
 
 
 def read_fpga_image(path) -> bytes:
-    """Read a .fs or .bin bitstream file and return the bytes to flash."""
-    return normalize_fpga_image(Path(path).read_bytes())
+    """Read a .fs or .bin bitstream file and return the bytes to flash.
+
+    A file named .fs is always parsed, so malformed text is rejected rather
+    than flashed as raw ASCII. Other files are checked by their contents.
+    """
+    path = Path(path)
+    data = path.read_bytes()
+    if path.suffix.lower() == ".fs":
+        return parse_gowin_fs(data)
+    return normalize_fpga_image(data)

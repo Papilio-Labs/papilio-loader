@@ -847,7 +847,7 @@ export function initLoaderPage(doc = document, win = window) {
       const data = expectedType === "fpga" ? await readFpgaFile(file) : new Uint8Array(await file.arrayBuffer());
       type = detectBinaryImageType(data);
     } catch (err) {
-      setStatus(els.statusFpga, err.message, "error");
+      setStatus(expectedType === "fpga" ? els.statusFpga : els.statusEsp32, err.message, "error");
       return "unknown";
     }
     if (type !== expectedType) {
