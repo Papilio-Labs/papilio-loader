@@ -2,8 +2,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createSocket } from "node:dgram";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { chunkKeys } from "../src/main/board-tools.js";
+import { chunkKeys, romUploadName, romUploadTimeoutMs } from "../src/main/board-tools.js";
 import { createServer } from "../src/main/mcp-server.js";
 import { WifiLogManager } from "../src/main/wifi-log.js";
 
@@ -39,6 +42,42 @@ async function fakeBoard(options: { typeStatus?: number; logPort?: () => number 
   return { bodies, port: address.port };
 }
 
+// A fake Companion /rom-load: records the URL and body size, and can mimic
+// the old firmware's 1 MB cap.
+async function fakeRomBoard(options: { oldCap?: boolean } = {}) {
+  const uploads: Array<{ url: string; bytes: number }> = [];
+  const server: Server = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk) => { chunks.push(chunk); });
+    req.on("end", () => {
+      const bytes = Buffer.concat(chunks).byteLength;
+      if (!req.url?.startsWith("/rom-load")) {
+        res.writeHead(404).end("Nothing matches the given URI");
+        return;
+      }
+      if (options.oldCap && bytes > 1024 * 1024) {
+        res.writeHead(400).end("Data too large (max 1 MB)");
+        return;
+      }
+      uploads.push({ url: req.url, bytes });
+      res.writeHead(200, { "Content-Type": "text/plain" }).end(`ROM upload successful! ${bytes} bytes -> /sd/roms/x\r\nCartridge inserted.\r\n`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no port");
+  return { uploads, port: address.port };
+}
+
+async function tempFile(name: string, bytes: number): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), "rom-upload-"));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, name);
+  await writeFile(file, Buffer.alloc(bytes, 0x5a));
+  return file;
+}
+
 async function connect(wifiLog: WifiLogManager) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const server = createServer({ appDataRoot: "unused-test-data", wifiLog });
@@ -70,7 +109,7 @@ describe("board MCP tools", () => {
     const client = await connect(new WifiLogManager(0));
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name)).toEqual(expect.arrayContaining([
-      "wifi_log_start", "wifi_log_stop", "wifi_log_read", "wifi_log_wait", "board_send_keys", "board_osd",
+      "wifi_log_start", "wifi_log_stop", "wifi_log_read", "wifi_log_wait", "board_send_keys", "board_osd", "upload_rom",
     ]));
   });
 
@@ -134,5 +173,56 @@ describe("board MCP tools", () => {
 
     const bad = await client.callTool({ name: "wifi_log_read", arguments: { grep: "(" } });
     expect(bad.isError).toBe(true);
+  });
+});
+
+describe("upload_rom", () => {
+  it("checks the SD-card file name like the firmware does", () => {
+    expect(romUploadName("C:/roms/Super Game.sfc")).toBe("Super Game.sfc");
+    expect(romUploadName("/tmp/x.bin", "game.a26")).toBe("game.a26");
+    expect(() => romUploadName("/tmp/noext")).toThrow(/extension/);
+    expect(() => romUploadName("/tmp/x.bin", "../x.bin")).toThrow();
+    expect(() => romUploadName("/tmp/x.bin", "a/b.bin")).toThrow();
+  });
+
+  it("gives big files more time", () => {
+    expect(romUploadTimeoutMs(4 * 1024 * 1024)).toBeGreaterThan(romUploadTimeoutMs(16 * 1024));
+  });
+
+  it("uploads a file larger than 1 MB with the query options", async () => {
+    const client = await connect(new WifiLogManager(0));
+    const board = await fakeRomBoard();
+    const file = await tempFile("big.sfc", 4 * 1024 * 1024);
+    const body = parse(await client.callTool({
+      name: "upload_rom",
+      arguments: { ip: "127.0.0.1", http_port: board.port, file_path: file, location: "root", insert: false, settle_ms: 0 },
+    }));
+    expect(body.success).toBe(true);
+    expect(body.bytes).toBe(4 * 1024 * 1024);
+    expect(board.uploads).toEqual([{ url: "/rom-load?name=big.sfc&location=root&insert=0", bytes: 4 * 1024 * 1024 }]);
+  });
+
+  it("explains a board that still has the 1 MB cap", async () => {
+    const client = await connect(new WifiLogManager(0));
+    const board = await fakeRomBoard({ oldCap: true });
+    const file = await tempFile("big.sfc", 1024 * 1024 + 1);
+    const result = await client.callTool({
+      name: "upload_rom",
+      arguments: { ip: "127.0.0.1", http_port: board.port, file_path: file, settle_ms: 0 },
+    });
+    expect(result.isError).toBe(true);
+    expect(parse(result).error).toContain("old 1 MB ROM upload cap");
+  });
+
+  it("explains a board without /rom-load (resident loader)", async () => {
+    const client = await connect(new WifiLogManager(0));
+    const board = await fakeBoard();
+    const file = await tempFile("game.a26", 4096);
+    const result = await client.callTool({
+      name: "upload_rom",
+      arguments: { ip: "127.0.0.1", http_port: board.port, file_path: file, settle_ms: 0 },
+    });
+    expect(result.isError).toBe(true);
+    expect(parse(result).error).toContain("no POST /rom-load endpoint");
   });
 });
