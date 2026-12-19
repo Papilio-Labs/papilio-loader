@@ -8,7 +8,7 @@ papilio-works.
 
 | Platform | Runner | File |
 |---|---|---|
-| Windows x64 | `windows-latest` | `Papilio Loader Setup <version>.exe` (NSIS, unsigned) |
+| Windows x64 | `windows-latest` | `Papilio.Loader.Setup.<version>.exe` on the release (NSIS, unsigned) |
 | Linux x64 | `ubuntu-22.04` | `Papilio-Loader-<version>-linux-<arch>.AppImage` and `.deb` |
 | macOS Apple Silicon | `macos-15` | `Papilio-Loader-<version>-mac-arm64.dmg` |
 | macOS Intel | `macos-15-intel` | `Papilio-Loader-<version>-mac-x64.dmg` |
@@ -53,10 +53,10 @@ Add these repository secrets. They are never read on pull-request runs.
 | `APPLE_API_ISSUER` | App Store Connect issuer ID |
 | `APPLE_API_KEY_P8` | Contents of the `AuthKey_<id>.p8` file |
 
-With `MAC_CSC_LINK` present on a tag or manual run, the build signs with the
+With all five secrets present on a tag or manual run, the build signs with the
 hardened runtime (`apps/desktop/build/entitlements.mac.plist`), notarizes,
 staples, and then checks the result with `codesign`, `spctl` and
-`stapler validate`. Without it, the app gets an ad-hoc signature (so it still
+`stapler validate`. Without all of them, the app gets an ad-hoc signature (so it still
 launches on Apple Silicon) and the file name says `-unsigned`.
 
 ### Windows
@@ -70,7 +70,7 @@ No package signing. Check downloads against `SHA256SUMS-<version>.txt`.
 
 ## Installing (for the download page and docs)
 
-**Windows:** run `Papilio Loader Setup <version>.exe`.
+**Windows:** run `Papilio.Loader.Setup.<version>.exe`.
 
 **Linux, AppImage:** `chmod +x Papilio-Loader-*.AppImage` and run it. Some
 distributions need FUSE 2 (`libfuse2` on Ubuntu 22.04+).

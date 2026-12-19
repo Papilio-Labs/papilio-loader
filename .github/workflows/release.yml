@@ -144,9 +144,11 @@ jobs:
         id: macsign
         shell: bash
         env:
-          HAS_CERT: ${{ secrets.MAC_CSC_LINK != '' && github.event_name != 'pull_request' }}
+          # Signed mode needs the certificate AND every notarization secret;
+          # anything less falls back to the labeled -unsigned test build.
+          HAS_SIGNING: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_LINK != '' && secrets.MAC_CSC_KEY_PASSWORD != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '' }}
         run: |
-          if [ "$HAS_CERT" = "true" ]; then
+          if [ "$HAS_SIGNING" = "true" ]; then
             echo "args=-c.mac.notarize=true" >> "$GITHUB_OUTPUT"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
@@ -201,7 +203,8 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           if [ "${{ steps.macsign.outputs.signed }}" = "true" ]; then
             spctl --assess --type execute --verbose "$app"
-            for dmg in *.dmg; do xcrun stapler validate "$dmg"; done
+            # electron-builder notarizes and staples the .app, not the DMG.
+            xcrun stapler validate "$app"
           fi
 
       - name: List packaged files
@@ -241,6 +244,12 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
+          # GitHub turns spaces in asset names into dots on upload, so rename
+          # first; otherwise SHA256SUMS would list names nobody downloads.
+          for f in *\ *; do
+            [ -e "$f" ] || continue
+            mv -- "$f" "${f// /.}"
+          done
           ls -la
           sha256sum * > "SHA256SUMS-${{ needs.prepare.outputs.version }}.txt"
           cat "SHA256SUMS-${{ needs.prepare.outputs.version }}.txt"
