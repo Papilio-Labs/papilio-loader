@@ -4,6 +4,7 @@
   "version": "0.5.4",
   "description": "Papilio Loader desktop app (Electron) — wraps the same loader-ui/flasher-core web build with WebSerial select-serial-port support, LAN discovery, UDP WiFi log monitor, saved-files, and an in-process MCP server.",
   "author": "Gadget Factory",
+  "homepage": "https://papilioworks.com",
   "type": "commonjs",
   "main": "dist/main/index.js",
   "scripts": {
