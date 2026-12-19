@@ -168,6 +168,10 @@ jobs:
           APPLE_API_ISSUER: ${{ steps.macsign.outputs.signed == 'true' && secrets.APPLE_API_ISSUER || '' }}
           APPLE_API_KEY_P8: ${{ steps.macsign.outputs.signed == 'true' && secrets.APPLE_API_KEY_P8 || '' }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ steps.macsign.outputs.signed == 'true' && 'true' || 'false' }}
+          # electron-builder skips all signing on pull requests, which leaves
+          # an Apple Silicon app that won't launch. Unsigned runs only use the
+          # ad-hoc identity "-" (no certificate or secret), so allow it there.
+          CSC_FOR_PULL_REQUEST: ${{ steps.macsign.outputs.signed == 'true' && 'false' || 'true' }}
           # Passed through env (not inlined) so bash never expands the
           # electron-builder ${version}/${arch} macros in them.
           BUILDER_ARGS: ${{ matrix.builder_args }}
