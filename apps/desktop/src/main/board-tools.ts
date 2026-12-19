@@ -200,7 +200,7 @@ export interface RomUploadArgs {
   ip: string;
   port: number;
   name: string;
-  data: Uint8Array;
+  data: Uint8Array<ArrayBuffer>;
   location?: "roms" | "root";
   insert: boolean;
   run: boolean;
