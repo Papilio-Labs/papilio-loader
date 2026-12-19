@@ -6,6 +6,8 @@ from pathlib import Path
 import aiohttp
 from typing import Optional
 
+from ..gowin_fs import read_fpga_image
+
 
 async def flash_esp_ota(ip: str, file_path: str, port: int = 3232) -> str:
     """
@@ -34,7 +36,7 @@ async def flash_fpga_ota(ip: str, file_path: str, port: int = 3232) -> str:
     
     Args:
         ip: Device IP address
-        file_path: Path to FPGA bitstream file (.bin)
+        file_path: Path to a Gowin FPGA bitstream file (.fs or .bin)
         port: OTA server port (default: 3232)
     
     Returns:
@@ -79,7 +81,7 @@ async def _flash_ota(
         }, indent=2)
     
     # Check file extension
-    valid_extensions = ['.bin', '.elf'] if device_type == "ESP32" else ['.bin']
+    valid_extensions = ['.bin', '.elf'] if device_type == "ESP32" else ['.fs', '.bin']
     if file_path_obj.suffix.lower() not in valid_extensions:
         return json.dumps({
             "success": False,
@@ -91,6 +93,13 @@ async def _flash_ota(
         file_size = file_path_obj.stat().st_size
         with open(file_path_obj, 'rb') as f:
             firmware_data = f.read()
+        if device_type != "ESP32":
+            # The board takes packed bytes, so a Gowin .fs is converted first.
+            try:
+                firmware_data = read_fpga_image(file_path_obj)
+            except ValueError as e:
+                return json.dumps({"success": False, "error": str(e)}, indent=2)
+            file_size = len(firmware_data)
         
         # Construct URL
         url = f"http://{ip}:{port}{endpoint}"

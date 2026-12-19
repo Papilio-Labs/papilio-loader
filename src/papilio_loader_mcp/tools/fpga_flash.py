@@ -3,7 +3,10 @@
 import sys
 import json
 import asyncio
+import tempfile
 from pathlib import Path
+
+from ..gowin_fs import read_fpga_image
 
 
 async def flash_fpga_device(port: str, file_path: str, address: str = "0x100000", verify: bool = True) -> str:
@@ -12,7 +15,7 @@ async def flash_fpga_device(port: str, file_path: str, address: str = "0x100000"
     
     Args:
         port: Serial port
-        file_path: Path to .bin file (Gowin FPGA bitstream)
+        file_path: Path to a Gowin FPGA bitstream (.fs or .bin)
         address: Flash address in hex (default: "0x100000" for FPGA bitstreams)
         verify: Whether to verify after flashing
     
@@ -28,13 +31,26 @@ async def flash_fpga_device(port: str, file_path: str, address: str = "0x100000"
             "error": f"File not found: {file_path}"
         }, indent=2)
     
-    # Check file extension - only .bin supported for Gowin FPGA
-    if file_path_obj.suffix.lower() != '.bin':
+    # Check file extension - Gowin .fs or .bin
+    if file_path_obj.suffix.lower() not in ('.bin', '.fs'):
         return json.dumps({
             "success": False,
-            "error": f"Invalid file type: {file_path_obj.suffix}. Only .bin files supported for Gowin FPGA (not .bit)"
+            "error": f"Invalid file type: {file_path_obj.suffix}. Expected a Gowin .fs or .bin bitstream (not .bit)"
         }, indent=2)
-    
+
+    # pesptool writes the file's bytes as they are, so a .fs (ASCII bits) is
+    # packed into a temporary .bin first.
+    packed_file = None
+    try:
+        image = read_fpga_image(file_path_obj)
+    except ValueError as e:
+        return json.dumps({"success": False, "error": str(e)}, indent=2)
+    if image != file_path_obj.read_bytes():
+        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tmp:
+            tmp.write(image)
+            packed_file = Path(tmp.name)
+    flash_file = packed_file or file_path_obj
+
     try:
         # Use pesptool.exe from the application directory
         if getattr(sys, 'frozen', False):
@@ -80,7 +96,7 @@ async def flash_fpga_device(port: str, file_path: str, address: str = "0x100000"
             "--after", "watchdog-reset",
             "write-flash",
             address if address else "0x100000",
-            str(file_path_obj)
+            str(flash_file)
         ])
         
         # Note: pesptool write-flash doesn't support --verify flag
@@ -113,3 +129,6 @@ async def flash_fpga_device(port: str, file_path: str, address: str = "0x100000"
             "success": False,
             "error": str(e)
         }, indent=2)
+    finally:
+        if packed_file is not None:
+            packed_file.unlink(missing_ok=True)

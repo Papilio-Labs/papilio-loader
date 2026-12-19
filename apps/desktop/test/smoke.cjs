@@ -36,7 +36,9 @@ app.whenReady().then(async () => {
     await run(`(() => {
       const input = document.querySelector("#fpga-file");
       const transfer = new DataTransfer();
-      transfer.items.add(new File([new Uint8Array([...Array(22).fill(255), 165, 195, 1])], "core.bin"));
+      // A Gowin .fs (text bits) is packed to .bin bytes when saved to the library.
+      const bits = [...Array(22).fill(255), 165, 195, 1].map((b) => b.toString(2).padStart(8, "0")).join("\\n");
+      transfer.items.add(new File([\`//Device: GW2A-18C\\n\${bits}\\n\`], "core.fs"));
       input.files = transfer.files;
       input.dispatchEvent(new Event("change"));
       document.querySelector("#fpga-save-name").value = "Arcade";

@@ -23,6 +23,7 @@ import {
   flashFpgaOverSerial,
   identifyDeviceText,
   IP_REGEX,
+  normalizeFpgaImage,
   openUsbLoaderSession,
   parseUpdateTarget,
   resumeAppOverSerial,
@@ -427,7 +428,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
 
   server.tool(
     "flash_device",
-    "Upload over USB. ESP32 defaults to a raw app image written into the loader-selected OTA slot; merged full-flash images require mode=provision. FPGA defaults to persistent FPGA flash. Recovery from an app requires explicit allow_ota_metadata_reset consent and a verified otadata backup.",
+    "Upload over USB. ESP32 defaults to a raw app image written into the loader-selected OTA slot; merged full-flash images require mode=provision. FPGA takes a Gowin .fs or .bin bitstream and defaults to persistent FPGA flash. Recovery from an app requires explicit allow_ota_metadata_reset consent and a verified otadata backup.",
     {
       port: z.string().optional(),
       device_type: z.enum(["esp32", "fpga"]),
@@ -454,6 +455,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
           else data = validateMergedLoaderImage(data, md5, sha256);
         } else {
           if (args.mode !== "resident") throw new Error("FPGA uploads use resident mode only.");
+          data = normalizeFpgaImage(data);
           validateFpgaBitstream(data);
         }
 
@@ -585,7 +587,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
 
   server.tool(
     "flash_device_ota",
-    "Upload over HTTP only after positively identifying the resident loader. A compatible app may be handed off via /goto-loader. USB-assisted recovery is opt-in and requires usb_port plus board-IP identity confirmation.",
+    "Upload over HTTP only after positively identifying the resident loader. FPGA takes a Gowin .fs or .bin bitstream. A compatible app may be handed off via /goto-loader. USB-assisted recovery is opt-in and requires usb_port plus board-IP identity confirmation.",
     {
       ip: z.string(),
       device_type: z.enum(["esp32", "fpga"]),
@@ -608,9 +610,12 @@ export function createServer(options: McpServerOptions = {}): McpServer {
         if (!args.usb_port && args.allow_ota_metadata_reset) {
           throw new Error("allow_ota_metadata_reset applies only when an explicit usb_port is supplied.");
         }
-        const data = new Uint8Array(await readFile(args.file_path));
+        let data: Uint8Array = new Uint8Array(await readFile(args.file_path));
         if (args.device_type === "esp32") validateRawEsp32AppImage(data);
-        else validateFpgaBitstream(data);
+        else {
+          data = normalizeFpgaImage(data);
+          validateFpgaBitstream(data);
+        }
 
         let usbInfo: NodeSerialPortInfo | undefined;
         if (args.usb_port) usbInfo = await resolvePort(args.usb_port);

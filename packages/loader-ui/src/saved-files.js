@@ -1,7 +1,12 @@
+import { normalizeFpgaImage } from "@papilio-loader/flasher-core";
 import { setStatus } from "./dom.js";
 
+// The library keeps the bytes that get flashed, so a Gowin .fs is stored
+// already packed, under a .bin name.
 function binFilename(name) {
-  return /\.bin$/i.test(name) ? name : `${name}.bin`;
+  if (/\.bin$/i.test(name)) return name;
+  if (/\.fs$/i.test(name)) return name.replace(/\.fs$/i, ".bin");
+  return `${name}.bin`;
 }
 
 export function initSavedFiles(doc, win, validateFile) {
@@ -97,10 +102,13 @@ export function initSavedFiles(doc, win, validateFile) {
 
   async function save(type, file = doc.getElementById(`${type}-file`).files[0]) {
     if (!file) throw new Error("Select a file to save first.");
-    if (await validateFile(file, type) !== type) throw new Error(`Select a valid ${type.toUpperCase()} .bin file.`);
+    const fileKind = type === "fpga" ? ".fs or .bin" : ".bin";
+    if (await validateFile(file, type) !== type) throw new Error(`Select a valid ${type.toUpperCase()} ${fileKind} file.`);
     const name = binFilename(doc.getElementById(`${type}-save-name`).value.trim() || file.name);
     const description = doc.getElementById(`${type}-save-description`).value;
-    await api.add(name, type, description, await file.arrayBuffer());
+    const raw = await file.arrayBuffer();
+    const data = type === "fpga" ? normalizeFpgaImage(new Uint8Array(raw)) : raw;
+    await api.add(name, type, description, data);
     doc.getElementById(`${type}-save`).checked = false;
     await refresh();
     setStatus(status, `Saved ${name} to the library.`, "ok");
