@@ -10,7 +10,7 @@ papilio-works.
 |---|---|---|
 | Windows x64 | `windows-latest` | `Papilio Loader Setup <version>.exe` (NSIS, unsigned) |
 | Linux x64 | `ubuntu-22.04` | `Papilio-Loader-<version>-linux-<arch>.AppImage` and `.deb` |
-| macOS Apple Silicon | `macos-14` | `Papilio-Loader-<version>-mac-arm64.dmg` |
+| macOS Apple Silicon | `macos-15` | `Papilio-Loader-<version>-mac-arm64.dmg` |
 | macOS Intel | `macos-15-intel` | `Papilio-Loader-<version>-mac-x64.dmg` |
 
 Until Apple signing is set up, macOS files end in `-unsigned.dmg` and are test

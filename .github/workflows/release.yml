@@ -109,7 +109,7 @@ jobs:
             builder_args: --linux AppImage deb --x64
             artifact: linux-x64
           - name: macOS Apple Silicon
-            runner: macos-14
+            runner: macos-15
             builder_args: --mac dmg --arm64
             artifact: mac-arm64
           - name: macOS Intel
