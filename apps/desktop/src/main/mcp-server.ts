@@ -610,7 +610,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
         if (!args.usb_port && args.allow_ota_metadata_reset) {
           throw new Error("allow_ota_metadata_reset applies only when an explicit usb_port is supplied.");
         }
-        let data: Uint8Array = new Uint8Array(await readFile(args.file_path));
+        let data = new Uint8Array(await readFile(args.file_path));
         if (args.device_type === "esp32") validateRawEsp32AppImage(data);
         else {
           data = normalizeFpgaImage(data);
