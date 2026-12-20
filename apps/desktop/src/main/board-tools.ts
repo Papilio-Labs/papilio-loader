@@ -6,12 +6,16 @@
 //   wifi_log_wait                    block until a line matches a pattern
 //   board_send_keys                  POST /type: type text and {tokens}
 //   board_osd                        open/close/navigate the OSD menu
+//   upload_rom                       POST /rom-load: save a ROM/disk image to
+//                                    the SD card and insert it into the core
 //
 // The keyboard tools return the WiFi log lines that arrived while the keys
 // were processed. The Companion logs its OSD drawing ("MNU: drawing '<title>'",
 // "MNU: row n: <type> '<label>' [selected]", "MNU: file <name> [selected]"),
 // so these lines are how an agent sees the menu without a screen.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
 import { z } from "zod";
 import type { WifiLogEntry, WifiLogManager, WifiLogStatus } from "./wifi-log.js";
 
@@ -175,6 +179,76 @@ async function sendKeysAndObserve(
   };
 }
 
+// Companion's /rom-load streams the body to the SD card; there is no size
+// cap beyond the card's free space (FPGA-Companion builds before the cap was
+// removed refuse anything over 1 MB). Allow a slow WiFi link: a minute plus
+// about 1 s per 50 KB.
+export function romUploadTimeoutMs(bytes: number): number {
+  return 60000 + Math.ceil(bytes / 50000) * 1000;
+}
+
+// The firmware wants a bare file name with an extension and no '/', '\\' or '..'.
+export function romUploadName(filePath: string, name?: string): string {
+  const fileName = name ?? path.basename(filePath);
+  if (!fileName || /[\\/]/.test(fileName) || fileName.includes("..") || !fileName.includes(".")) {
+    throw new Error(`Invalid ROM file name ${JSON.stringify(fileName)}: use a bare file name with an extension, such as game.sfc.`);
+  }
+  return fileName;
+}
+
+export interface RomUploadArgs {
+  ip: string;
+  port: number;
+  name: string;
+  data: Uint8Array<ArrayBuffer>;
+  location?: "roms" | "root";
+  insert: boolean;
+  run: boolean;
+}
+
+export async function postRomLoad(args: RomUploadArgs): Promise<string> {
+  const query = new URLSearchParams({ name: args.name });
+  if (args.location) query.set("location", args.location);
+  if (!args.insert) query.set("insert", "0");
+  if (!args.run) query.set("run", "0");
+  const url = `http://${args.ip}:${args.port}/rom-load?${query.toString()}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), romUploadTimeoutMs(args.data.byteLength));
+  try {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: args.data,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Could not upload to http://${args.ip}:${args.port}/rom-load (${reason}). Check the board IP (wifi_log_read lists the IPs that are logging, and discover_ota_devices scans the LAN).`
+      );
+    }
+    const responseText = (await response.text()).trim();
+    if (response.status === 404) {
+      throw new Error(
+        "This board has no POST /rom-load endpoint. ROM uploads need FPGA-Companion running (the resident loader has no /rom-load: if the board is in the loader, resume the application first)."
+      );
+    }
+    if (!response.ok) {
+      if (/max 1 MB/i.test(responseText)) {
+        throw new Error(
+          `The board's FPGA-Companion firmware still has the old 1 MB ROM upload cap (this file is ${args.data.byteLength} bytes). Update FPGA-Companion to a build with the cap removed.`
+        );
+      }
+      throw new Error(`POST /rom-load failed with HTTP ${response.status}: ${responseText || response.statusText}`);
+    }
+    return responseText;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function registerBoardTools(server: McpServer, wifiLog: WifiLogManager): void {
   server.tool(
     "wifi_log_start",
@@ -304,6 +378,55 @@ export function registerBoardTools(server: McpServer, wifiLog: WifiLogManager): 
         return text(result);
       } catch (error) {
         return fail(error instanceof Error ? error.message : String(error), { ip });
+      }
+    }
+  );
+
+  server.tool(
+    "upload_rom",
+    "Upload a ROM, cartridge or disk image to a running FPGA-Companion board over WiFi (POST /rom-load on port 3232). The board saves it on the SD card (in /roms by default, or the card root with location=root) and inserts it into the running core, as if picked in the OSD file browser. There is no fixed size limit: files are streamed to the SD card, so SNES ROMs, disk and hard-disk images work as long as the card has room (older Companion builds refuse files over 1 MB). On the C64 core the extension picks the slot (.d64/.g64 disk, .crt cartridge, .prg program) and the game is started unless run=false. Returns the board's reply and its WiFi log lines from the upload.",
+    {
+      ip: z.string().regex(IPV4, "Expected an IPv4 address such as 10.0.4.21"),
+      file_path: z.string().min(1).describe("Path to the file on this computer."),
+      name: z.string().optional().describe("File name to save on the SD card. Defaults to the file's own name; it must have an extension."),
+      location: z.enum(["roms", "root"]).optional().describe("Where on the SD card to save it: /roms (the firmware default) or the card root."),
+      insert: z.boolean().default(true).describe("Insert the file into the running core after saving. false only saves it."),
+      run: z.boolean().default(true).describe("C64 core only: type LOAD/RUN to start a disk or program."),
+      settle_ms: z.number().int().min(0).max(30000).default(500).describe("How long to keep collecting log lines after the board replied."),
+      http_port: z.number().int().min(1).max(65535).default(DEFAULT_HTTP_PORT),
+    },
+    async ({ ip, file_path, name, location, insert, run, settle_ms, http_port }) => {
+      try {
+        const fileName = romUploadName(file_path, name);
+        const info = await stat(file_path);
+        if (!info.isFile()) throw new Error(`${file_path} is not a file.`);
+        if (info.size === 0) throw new Error(`${file_path} is empty.`);
+        const data = new Uint8Array(await readFile(file_path));
+
+        const { status, startedNow } = await ensureCapture(wifiLog);
+        const startSeq = wifiLog.latestSeq;
+        const started = Date.now();
+        const reply = await postRomLoad({ ip, port: http_port, name: fileName, data, location, insert, run });
+        const elapsedMs = Date.now() - started;
+        if (settle_ms > 0) await new Promise((resolve) => setTimeout(resolve, settle_ms));
+        wifiLog.flushPending();
+        const page = wifiLog.read({ sinceSeq: startSeq, limit: 400, source: ip });
+        return text({
+          success: true,
+          file: fileName,
+          bytes: data.byteLength,
+          seconds: Math.round(elapsedMs / 100) / 10,
+          board_reply: reply,
+          log: {
+            listening: status.type === "connected",
+            ...(captureNote(status, startedNow) ? { note: captureNote(status, startedNow) } : {}),
+            next_seq: page.nextSeq,
+            more: page.more,
+            lines: page.lines.map(formatLine),
+          },
+        });
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error), { ip, file_path });
       }
     }
   );

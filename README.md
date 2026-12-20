@@ -311,6 +311,12 @@ with no screen and no keyboard attached. They need FPGA-Companion WiFi logging
 - `board_osd`: Show, hide, toggle or navigate the OSD and return its `MNU:` log
   lines. `MNU: drawing '<title>'` names the open menu, and `[selected]` marks the
   highlighted row or file.
+- `upload_rom`: Upload a ROM, cartridge or disk image from this computer
+  (`POST /rom-load`). The board saves it on the SD card (`/roms` by default, or
+  the root with `location="root"`) and inserts it into the running core, unless
+  `insert=false`. There is no fixed size limit: the file is streamed to the SD
+  card, so it only has to fit in the card's free space. FPGA-Companion builds
+  from before the cap was removed refuse files over 1 MB, and the tool says so.
 
 Example agent loop: `board_osd(ip, "show")` → read the rows → `board_osd(ip,
 "down", repeat=2)` → `board_osd(ip, "select")` → `wifi_log_wait(pattern="loading image")`.
