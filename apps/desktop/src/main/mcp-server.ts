@@ -396,7 +396,7 @@ function createNodePoster() {
 
 export function createServer(options: McpServerOptions = {}): McpServer {
   const appDataDirectory = getAppDataDirectory(options.appDataRoot ?? getDefaultAppDataRoot());
-  const server = new McpServer({ name: "papilio-loader", version: "0.5.4" });
+  const server = new McpServer({ name: "papilio-loader", version: "0.5.5" });
 
   server.tool("list_serial_ports", "List serial ports and USB identity metadata. Interface 0 is the RetroCade USB console.", {}, async () => {
     return textResult(await NodeSerialAdapter.listPorts());
@@ -667,7 +667,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
               const endpoint = args.fpga_target === "flash" ? "/fpga-update" : "/fpga-jtag-sram";
               destination = args.fpga_target === "flash" ? "fpga-flash" : "fpga-sram";
               response = assertBodyContains(
-                await flashFpgaOta(poster, args.ip, endpoint, data, () => {}, args.port),
+                await flashFpgaOta(poster, args.ip, endpoint, data as BodyInit, () => {}, args.port),
                 args.fpga_target === "flash" ? /FPGA flash update successful!/ : /FPGA programmed successfully via JTAG!/,
                 "FPGA OTA"
               );
