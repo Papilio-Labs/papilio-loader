@@ -9936,6 +9936,261 @@ function detectBinaryImageType(data) {
   return "unknown";
 }
 
+// ../../packages/flasher-core/dist/gowin-fs.js
+var CHAR_0 = 48;
+var CHAR_1 = 49;
+var CHAR_SLASH = 47;
+var CHAR_LF = 10;
+var CHAR_CR = 13;
+var CHAR_SPACE = 32;
+var CHAR_TAB = 9;
+var MAX_FS_TEXT_LENGTH = 2097152 * 8 * 2;
+function isSpace(c) {
+  return c === CHAR_SPACE || c === CHAR_TAB || c === CHAR_CR;
+}
+function isGowinFsText(data) {
+  let i = 0;
+  if (data.length >= 3 && data[0] === 239 && data[1] === 187 && data[2] === 191)
+    i = 3;
+  while (i < data.length && (isSpace(data[i]) || data[i] === CHAR_LF))
+    i++;
+  if (i >= data.length)
+    return false;
+  const c = data[i];
+  if (c === CHAR_SLASH)
+    return i + 1 < data.length && data[i + 1] === CHAR_SLASH;
+  return c === CHAR_0 || c === CHAR_1;
+}
+function parseGowinFs(input) {
+  const data = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  if (data.length > MAX_FS_TEXT_LENGTH) {
+    throw new Error(`The .fs file is too large (${data.length} characters).`);
+  }
+  const out = new Uint8Array(Math.ceil(data.length / 8));
+  let outLength = 0;
+  let current = 0;
+  let bitCount = 0;
+  let line = 1;
+  let lineStart = true;
+  let inComment = false;
+  let i = 0;
+  if (data.length >= 3 && data[0] === 239 && data[1] === 187 && data[2] === 191)
+    i = 3;
+  for (; i < data.length; i++) {
+    const c = data[i];
+    if (c === CHAR_LF) {
+      line++;
+      lineStart = true;
+      inComment = false;
+      continue;
+    }
+    if (inComment)
+      continue;
+    if (isSpace(c))
+      continue;
+    if (lineStart && c === CHAR_SLASH) {
+      if (i + 1 < data.length && data[i + 1] === CHAR_SLASH) {
+        inComment = true;
+        continue;
+      }
+    }
+    lineStart = false;
+    if (c !== CHAR_0 && c !== CHAR_1) {
+      throw new Error(`Line ${line} of the .fs file has a character other than 0 or 1, so it isn't a Gowin bitstream.`);
+    }
+    current = current << 1 | c - CHAR_0;
+    bitCount++;
+    if (bitCount === 8) {
+      out[outLength++] = current;
+      current = 0;
+      bitCount = 0;
+    }
+  }
+  if (bitCount !== 0) {
+    throw new Error(`The .fs file has ${outLength * 8 + bitCount} bits, which isn't a whole number of bytes.`);
+  }
+  if (outLength === 0) {
+    throw new Error("The .fs file has no bitstream data.");
+  }
+  return out.slice(0, outLength);
+}
+function normalizeFpgaImage(data) {
+  return isGowinFsText(data) ? parseGowinFs(data) : data;
+}
+function isFpgaBitstreamFilename(name) {
+  return /\.(bin|fs)$/i.test(name);
+}
+
+// ../../packages/flasher-core/dist/system-roms.js
+var LOADER_DATA_FLASH_FLOOR = 2097152;
+var KB = 1024;
+var SYSTEM_ROM_SLOTS = [
+  {
+    id: "ks31",
+    group: "Amiga (NanoMig)",
+    label: "Kickstart 3.1",
+    addr: 4194304,
+    sizes: [512 * KB],
+    check: "kickstart",
+    help: "512 KB, the default. Decrypted ROM only."
+  },
+  {
+    id: "ks13",
+    group: "Amiga (NanoMig)",
+    label: "Kickstart 1.3",
+    addr: 7340032,
+    sizes: [256 * KB, 512 * KB],
+    check: "kickstart",
+    copies: { [256 * KB]: [7602176] },
+    help: "256 KB (written twice, as NanoMig expects) or the 512 KB HDD-boot ROM."
+  },
+  {
+    id: "ks32",
+    group: "Amiga (NanoMig)",
+    label: "Kickstart 3.2",
+    addr: 7864320,
+    sizes: [512 * KB],
+    check: "kickstart",
+    help: "512 KB."
+  },
+  {
+    id: "mac",
+    group: "Macintosh (NanoMac)",
+    label: "Mac Plus ROM",
+    addr: 4718592,
+    sizes: [128 * KB],
+    check: "macplus",
+    help: "128 KB plusrom.bin."
+  },
+  {
+    id: "tos-st",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, ST (e.g. 1.04)",
+    addr: 1048576,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "192 KB TOS or 256 KB EmuTOS."
+  },
+  {
+    id: "tos-ste",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, STE (e.g. 1.62)",
+    addr: 1310720,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "192 KB TOS or 256 KB EmuTOS."
+  },
+  {
+    id: "tos-st2",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, secondary ST (e.g. 2.06)",
+    addr: 1572864,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "Optional second ST ROM."
+  },
+  {
+    id: "tos-ste2",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, secondary STE (e.g. 2.06)",
+    addr: 1835008,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "Optional second STE ROM."
+  },
+  {
+    id: "c64-dolphin",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "Dolphin DOS 2",
+    addr: 2097152,
+    sizes: [32 * KB],
+    check: "none",
+    help: "32 KB, the default drive ROM."
+  },
+  {
+    id: "c64-cbm",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "CBM DOS 2.6",
+    addr: 2146304,
+    sizes: [16 * KB],
+    check: "none",
+    help: "16 KB, the stock 1541 ROM."
+  },
+  {
+    id: "c64-speed",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "SpeedDOS Plus",
+    addr: 2179072,
+    sizes: [16 * KB],
+    check: "none",
+    help: "16 KB, optional."
+  },
+  {
+    id: "c64-jiffy",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "JiffyDOS",
+    addr: 2211840,
+    sizes: [16 * KB],
+    check: "none",
+    help: "16 KB, optional."
+  }
+];
+function kickstartChecksumOk(data) {
+  if (data.length % 4)
+    return false;
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let total = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    total += v.getUint32(i, false);
+    if (total > 4294967295)
+      total = (total & 4294967295) + 1;
+  }
+  return total === 4294967295;
+}
+function macPlusChecksum(data) {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let sum = 0;
+  for (let i = 4; i + 1 < data.length; i += 2)
+    sum = sum + v.getUint16(i, false) >>> 0;
+  return { stored: v.getUint32(0, false), computed: sum };
+}
+var ENCRYPTED_MAGIC = "AMIROMTYPE1";
+function checkSystemRom(slot, data) {
+  const errors = [];
+  const warnings = [];
+  if (!slot.sizes.includes(data.length)) {
+    errors.push(`Wrong size: ${data.length} bytes. This slot takes ${slot.sizes.map((s) => `${s / KB} KB`).join(" or ")}.`);
+  }
+  if (slot.check === "kickstart" && data.length >= ENCRYPTED_MAGIC.length && new TextDecoder("latin1").decode(data.subarray(0, ENCRYPTED_MAGIC.length)) === ENCRYPTED_MAGIC) {
+    errors.push("This is an encrypted Cloanto ROM (Amiga Forever). It cannot be used; use a decrypted ROM or your own dump.");
+  } else if (slot.check === "kickstart" && slot.sizes.includes(data.length) && !kickstartChecksumOk(data)) {
+    errors.push("The Kickstart checksum is wrong. The file is damaged, patched or not a Kickstart ROM.");
+  }
+  if (slot.check === "macplus" && slot.sizes.includes(data.length)) {
+    const { stored, computed } = macPlusChecksum(data);
+    if (stored !== computed) {
+      errors.push(`The ROM checksum is wrong: the file says ${stored.toString(16).toUpperCase()}, the contents add up to ${computed.toString(16).toUpperCase()}.`);
+    }
+  }
+  const writes = [];
+  if (!errors.length) {
+    writes.push({ addr: slot.addr, data });
+    for (const a of slot.copies?.[data.length] ?? [])
+      writes.push({ addr: a, data });
+  }
+  return { ok: errors.length === 0, errors, warnings, writes };
+}
+function loaderCanWrite(addr, floor = LOADER_DATA_FLASH_FLOOR) {
+  return addr >= floor;
+}
+async function writeFlashOta(poster, ip, addr, body, onProgress, options = {}) {
+  if (addr % 4096)
+    throw new Error(`Flash address 0x${addr.toString(16)} is not 4 KB aligned.`);
+  const reset = options.reset === false ? "&reset=0" : "";
+  const url = `http://${ip}:${options.port ?? OTA_PORT}/fpga-flash-write?addr=0x${addr.toString(16)}${reset}`;
+  return poster.post(url, body, onProgress);
+}
+
 // ../../packages/loader-ui/src/dom.js
 function makeLogger(logEl) {
   return function log(line, kind) {
@@ -10046,6 +10301,7 @@ function initFlashPage(doc = document) {
   let esp32ImageType = null;
   let fpgaImageType = null;
   let deviceIp = null;
+  const sysRomRows = /* @__PURE__ */ new Map();
   let ipSeq = 0;
   let installAwaitingIp = false;
   let awaitingReconnect = false;
@@ -10358,9 +10614,17 @@ function initFlashPage(doc = document) {
   });
   els.fpgaFile.addEventListener("change", async () => {
     const file = els.fpgaFile.files[0];
-    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .bin\u2026";
-    fpgaImageType = file ? detectBinaryImageType(new Uint8Array(await file.arrayBuffer())) : null;
-    if (file && fpgaImageType !== "fpga") setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
+    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .fs or .bin\u2026";
+    fpgaImageType = null;
+    if (file) {
+      try {
+        fpgaImageType = detectBinaryImageType(await readFpgaFile(file));
+        if (fpgaImageType !== "fpga") setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
+      } catch (err2) {
+        fpgaImageType = "unknown";
+        setStatus(els.statusFpga, err2.message, "error");
+      }
+    }
     updateFlashFpgaEnabled();
   });
   els.fpgaTarget.addEventListener("change", updateFlashFpgaEnabled);
@@ -10378,11 +10642,15 @@ function initFlashPage(doc = document) {
     const hasTransport = Boolean(deviceIp || serialPort);
     if (els.btnFlashA2600) els.btnFlashA2600.disabled = !(hasTransport && bundledA2600Core);
     if (els.btnLoadRom) els.btnLoadRom.disabled = !(deviceIp && bundledA2600Rom);
+    updateSystemRomsEnabled();
+  }
+  async function readFpgaFile(file) {
+    return normalizeFpgaImage(new Uint8Array(await file.arrayBuffer()));
   }
   function validateFpgaFileTarget(file, target) {
     if (!file || target === "/fpga-recover") return null;
-    if (!/\.bin$/i.test(file.name)) {
-      return 'Only .bin (Gowin "Binary File") bitstreams are supported right now \u2014 .fs files are not yet parsed by the firmware.';
+    if (!isFpgaBitstreamFilename(file.name)) {
+      return 'Choose a Gowin bitstream: a .fs file or a .bin ("Binary File") export.';
     }
     return null;
   }
@@ -10645,8 +10913,8 @@ function initFlashPage(doc = document) {
     updateFpgaProgress(0, 1);
     setStatus(els.statusFpga, "Uploading to board\u2026");
     try {
-      const body = isRecovery ? new ArrayBuffer(0) : await file.arrayBuffer();
-      if (!isRecovery && detectBinaryImageType(new Uint8Array(body)) !== "fpga") {
+      const body = isRecovery ? new Uint8Array(0) : await readFpgaFile(file);
+      if (!isRecovery && detectBinaryImageType(body) !== "fpga") {
         setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
         return;
       }
@@ -10663,7 +10931,7 @@ function initFlashPage(doc = document) {
         const serialTarget = SERIAL_FPGA_TARGET[target];
         if (!serialTarget) throw new Error("This target has no USB serial equivalent yet \u2014 use WiFi OTA.");
         setStatus(els.statusFpga, "Flashing over USB serial (slower than WiFi)\u2026");
-        await flashFpgaOverSerial(serialPort, reader, serialTarget, new Uint8Array(body), updateFpgaProgress);
+        await flashFpgaOverSerial(serialPort, reader, serialTarget, body, updateFpgaProgress);
         await resumeAppAfterFpga();
         log("FPGA write complete; user app resume requested.");
         usedPath = "serial";
@@ -10740,6 +11008,112 @@ function initFlashPage(doc = document) {
       updateA2600Enabled();
     }
   }
+  const sysRomSlotsEl = doc.getElementById("system-rom-slots");
+  const sysRomStatusEl = doc.getElementById("status-system-roms");
+  function renderSystemRoms() {
+    if (!sysRomSlotsEl) return;
+    let group = null;
+    let box = null;
+    for (const slot of SYSTEM_ROM_SLOTS) {
+      if (slot.group !== group) {
+        group = slot.group;
+        box = doc.createElement("div");
+        box.className = "flash-subgroup";
+        const h = doc.createElement("h3");
+        h.textContent = group;
+        box.appendChild(h);
+        sysRomSlotsEl.appendChild(box);
+      }
+      const row = doc.createElement("div");
+      row.className = "flash-row";
+      const label = doc.createElement("label");
+      label.textContent = `${slot.label} \u2014 `;
+      label.title = slot.help;
+      const input = doc.createElement("input");
+      input.type = "file";
+      input.id = `sysrom-file-${slot.id}`;
+      const button = doc.createElement("button");
+      button.className = "btn btn-primary";
+      button.id = `sysrom-btn-${slot.id}`;
+      button.textContent = "Install";
+      button.disabled = true;
+      const hint = doc.createElement("span");
+      hint.className = "flash-hint";
+      hint.textContent = ` ${slot.help} (flash 0x${slot.addr.toString(16).toUpperCase()})`;
+      const status = doc.createElement("p");
+      status.className = "flash-status";
+      status.id = `sysrom-status-${slot.id}`;
+      const progress = doc.createElement("div");
+      progress.className = "progress";
+      progress.hidden = true;
+      progress.innerHTML = '<div class="progress-bar" style="width:0%"></div>';
+      row.append(label, input, button, hint);
+      box.append(row, progress, status);
+      const entry = { slot, input, button, status, progress, bytes: null };
+      sysRomRows.set(slot.id, entry);
+      input.addEventListener("change", () => onSystemRomChosen(entry));
+      button.addEventListener("click", () => installSystemRom(entry));
+    }
+  }
+  async function onSystemRomChosen(entry) {
+    entry.bytes = null;
+    entry.button.disabled = true;
+    const file = entry.input.files?.[0];
+    if (!file) {
+      setStatus(entry.status, "");
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const check = checkSystemRom(entry.slot, bytes);
+      if (!check.ok) {
+        setStatus(entry.status, check.errors.join(" "), "error");
+        return;
+      }
+      entry.bytes = check;
+      const note = loaderCanWrite(entry.slot.addr) ? "" : " This slot is below 0x200000: it needs a Papilio ESP Bootloader newer than v0.1.4 (the current one refuses writes there).";
+      setStatus(entry.status, `${file.name}: ${bytes.length / 1024} KB, checks passed.${note}`, loaderCanWrite(entry.slot.addr) ? "ok" : void 0);
+      updateSystemRomsEnabled();
+    } catch (err2) {
+      setStatus(entry.status, `Could not read the file: ${err2.message}`, "error");
+    }
+  }
+  function updateSystemRomsEnabled() {
+    for (const entry of sysRomRows.values()) entry.button.disabled = !(entry.bytes && deviceIp);
+  }
+  async function installSystemRom(entry) {
+    if (!entry.bytes) return;
+    const { slot } = entry;
+    if (!window.confirm(`Install into the "${slot.label}" slot (flash 0x${slot.addr.toString(16).toUpperCase()})? This replaces whatever is stored there. Other slots and the core are not touched.`)) return;
+    for (const e of sysRomRows.values()) e.button.disabled = true;
+    entry.progress.hidden = false;
+    try {
+      const ip = await enterLoader(entry.status, "ota");
+      const writes = entry.bytes.writes;
+      for (let i = 0; i < writes.length; i++) {
+        const w = writes[i];
+        setStatus(entry.status, `Writing ${slot.label} to 0x${w.addr.toString(16).toUpperCase()}${writes.length > 1 ? ` (${i + 1}/${writes.length})` : ""}\u2026`);
+        const text = await writeFlashOta(otaPoster, ip, w.addr, w.data, (loaded, total) => {
+          const bar = entry.progress.querySelector(".progress-bar");
+          if (bar && total) bar.style.width = `${Math.round(100 * loaded / total)}%`;
+        }, { reset: i === writes.length - 1 });
+        log(text);
+      }
+      setStatus(entry.status, `${slot.label} written and verified by the board. Restarting FPGA-Companion\u2026`);
+      if (!await returnToCompanion(ip)) {
+        throw new Error("the ROM was written, but the board did not come back to FPGA-Companion. Press RESET on the board.");
+      }
+      setStatus(entry.status, `${slot.label} installed.`, "ok");
+    } catch (err2) {
+      log(`System ROM install failed: ${err2.message}`);
+      const hint = /HTTP 4\d\d/.test(err2.message) ? " The board's bootloader may be too old for this slot or address; see the note next to the file." : "";
+      setStatus(entry.status, `Install failed: ${err2.message}.${hint}`, "error");
+    } finally {
+      entry.progress.hidden = true;
+      updateSystemRomsEnabled();
+    }
+  }
+  renderSystemRoms();
   els.btnFlashA2600?.addEventListener("click", flashBundledA2600);
   els.btnLoadRom?.addEventListener("click", loadBundledRom);
 }

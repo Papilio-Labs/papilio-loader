@@ -197,6 +197,25 @@
       <p class="flash-status" id="status-rom"></p>
     </section>
 
+    <!-- Optional: system ROMs into the board's SPI flash -->
+    <section class="flash-step" id="step-system-roms">
+      <div class="flash-step-header">
+        <span class="flash-step-num">+</span>
+        <h2>Install System ROMs (optional)</h2>
+      </div>
+      <p class="flash-step-desc">
+        Some cores need a <strong>system ROM</strong> that is not part of the core: the Amiga Kickstart,
+        the Atari ST TOS, the Mac Plus ROM and the C64's 1541 drive ROMs. Pick your own ROM file for each
+        core you use and install it into the board's flash. It stays there when you change cores.
+        <strong>Game ROMs, disk images and cartridges do not go here</strong>: copy those to the SD card.
+        Files are checked in this browser and sent only to your board over WiFi. We do not ship these ROMs;
+        use dumps from your own machines or ROMs you are licensed to use (EmuTOS is free). Requires WiFi
+        (a known device IP, see Step 1 or the tools below).
+      </p>
+      <div id="system-rom-slots"></div>
+      <p class="flash-status" id="status-system-roms"></p>
+    </section>
+
     <!-- Advanced tools: WiFi later, find IP, restart -->
     <details class="flash-advanced" id="tools-advanced">
       <summary>Advanced tools: add WiFi later, find the board's IP, restart over USB</summary>

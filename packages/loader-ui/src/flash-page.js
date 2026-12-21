@@ -26,6 +26,10 @@ import {
   provisionMergedImage,
   resetEsp32ForIp,
   bootCompanionOverUsb,
+  SYSTEM_ROM_SLOTS,
+  checkSystemRom,
+  loaderCanWrite,
+  writeFlashOta,
 } from "@papilio-loader/flasher-core";
 import { makeLogger, setStatus } from "./dom.js";
 
@@ -121,6 +125,7 @@ export function initFlashPage(doc = document) {
   let esp32ImageType = null;
   let fpgaImageType = null;
   let deviceIp = null;
+  const sysRomRows = new Map(); // system ROM slot id -> { slot, input, button, status, progress, bytes }
   let ipSeq = 0;
   // True while Step 1 is waiting for the board to report its IP after a combined flash + WiFi install.
   let installAwaitingIp = false;
@@ -539,6 +544,7 @@ export function initFlashPage(doc = document) {
     const hasTransport = Boolean(deviceIp || serialPort);
     if (els.btnFlashA2600) els.btnFlashA2600.disabled = !(hasTransport && bundledA2600Core);
     if (els.btnLoadRom) els.btnLoadRom.disabled = !(deviceIp && bundledA2600Rom);
+    updateSystemRomsEnabled();
   }
 
   // The firmware streams the uploaded bytes verbatim to flash or JTAG SRAM,
@@ -969,6 +975,117 @@ export function initFlashPage(doc = document) {
       updateA2600Enabled();
     }
   }
+
+
+  // ---- Optional: system ROMs into the SPI flash (Kickstart, TOS, Mac ROM, 1541 DOS) ----
+  // One card per slot from SYSTEM_ROM_SLOTS. A file is checked in the browser, then the
+  // board is switched to the resident loader and the file is written with /fpga-flash-write
+  // (4 KB aligned, CRC-verified and read back by the loader). Game ROMs go to the SD card.
+  const sysRomSlotsEl = doc.getElementById("system-rom-slots");
+  const sysRomStatusEl = doc.getElementById("status-system-roms");
+
+  function renderSystemRoms() {
+    if (!sysRomSlotsEl) return;
+    let group = null;
+    let box = null;
+    for (const slot of SYSTEM_ROM_SLOTS) {
+      if (slot.group !== group) {
+        group = slot.group;
+        box = doc.createElement("div");
+        box.className = "flash-subgroup";
+        const h = doc.createElement("h3");
+        h.textContent = group;
+        box.appendChild(h);
+        sysRomSlotsEl.appendChild(box);
+      }
+      const row = doc.createElement("div");
+      row.className = "flash-row";
+      const label = doc.createElement("label");
+      label.textContent = `${slot.label} \u2014 `;
+      label.title = slot.help;
+      const input = doc.createElement("input");
+      input.type = "file";
+      input.id = `sysrom-file-${slot.id}`;
+      const button = doc.createElement("button");
+      button.className = "btn btn-primary";
+      button.id = `sysrom-btn-${slot.id}`;
+      button.textContent = "Install";
+      button.disabled = true;
+      const hint = doc.createElement("span");
+      hint.className = "flash-hint";
+      hint.textContent = ` ${slot.help} (flash 0x${slot.addr.toString(16).toUpperCase()})`;
+      const status = doc.createElement("p");
+      status.className = "flash-status";
+      status.id = `sysrom-status-${slot.id}`;
+      const progress = doc.createElement("div");
+      progress.className = "progress";
+      progress.hidden = true;
+      progress.innerHTML = '<div class="progress-bar" style="width:0%"></div>';
+      row.append(label, input, button, hint);
+      box.append(row, progress, status);
+      const entry = { slot, input, button, status, progress, bytes: null };
+      sysRomRows.set(slot.id, entry);
+      input.addEventListener("change", () => onSystemRomChosen(entry));
+      button.addEventListener("click", () => installSystemRom(entry));
+    }
+  }
+
+  async function onSystemRomChosen(entry) {
+    entry.bytes = null;
+    entry.button.disabled = true;
+    const file = entry.input.files?.[0];
+    if (!file) { setStatus(entry.status, ""); return; }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const check = checkSystemRom(entry.slot, bytes);
+      if (!check.ok) { setStatus(entry.status, check.errors.join(" "), "error"); return; }
+      entry.bytes = check;
+      const note = loaderCanWrite(entry.slot.addr) ? "" : " This slot is below 0x200000: it needs a Papilio ESP Bootloader newer than v0.1.4 (the current one refuses writes there).";
+      setStatus(entry.status, `${file.name}: ${bytes.length / 1024} KB, checks passed.${note}`, loaderCanWrite(entry.slot.addr) ? "ok" : undefined);
+      updateSystemRomsEnabled();
+    } catch (err) {
+      setStatus(entry.status, `Could not read the file: ${err.message}`, "error");
+    }
+  }
+
+  function updateSystemRomsEnabled() {
+    for (const entry of sysRomRows.values()) entry.button.disabled = !(entry.bytes && deviceIp);
+  }
+
+  async function installSystemRom(entry) {
+    if (!entry.bytes) return;
+    const { slot } = entry;
+    if (!window.confirm(`Install into the "${slot.label}" slot (flash 0x${slot.addr.toString(16).toUpperCase()})? This replaces whatever is stored there. Other slots and the core are not touched.`)) return;
+    for (const e of sysRomRows.values()) e.button.disabled = true;
+    entry.progress.hidden = false;
+    try {
+      const ip = await enterLoader(entry.status, "ota");
+      const writes = entry.bytes.writes;
+      for (let i = 0; i < writes.length; i++) {
+        const w = writes[i];
+        setStatus(entry.status, `Writing ${slot.label} to 0x${w.addr.toString(16).toUpperCase()}${writes.length > 1 ? ` (${i + 1}/${writes.length})` : ""}\u2026`);
+        const text = await writeFlashOta(otaPoster, ip, w.addr, w.data, (loaded, total) => {
+          const bar = entry.progress.querySelector(".progress-bar");
+          if (bar && total) bar.style.width = `${Math.round((100 * loaded) / total)}%`;
+        }, { reset: i === writes.length - 1 });
+        log(text);
+      }
+      setStatus(entry.status, `${slot.label} written and verified by the board. Restarting FPGA-Companion\u2026`);
+      if (!(await returnToCompanion(ip))) {
+        throw new Error("the ROM was written, but the board did not come back to FPGA-Companion. Press RESET on the board.");
+      }
+      setStatus(entry.status, `${slot.label} installed.`, "ok");
+    } catch (err) {
+      log(`System ROM install failed: ${err.message}`);
+      const hint = /HTTP 4\d\d/.test(err.message) ? " The board's bootloader may be too old for this slot or address; see the note next to the file." : "";
+      setStatus(entry.status, `Install failed: ${err.message}.${hint}`, "error");
+    } finally {
+      entry.progress.hidden = true;
+      updateSystemRomsEnabled();
+    }
+  }
+
+  renderSystemRoms();
 
   els.btnFlashA2600?.addEventListener("click", flashBundledA2600);
   els.btnLoadRom?.addEventListener("click", loadBundledRom);
