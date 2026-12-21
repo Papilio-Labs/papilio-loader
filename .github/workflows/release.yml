@@ -82,6 +82,8 @@ jobs:
       # Fetch the setup/recovery firmware once so every installer in this
       # release ships the same bytes. The manifest records source tags.
       - name: Fetch setup firmware
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/fetch-latest-firmware.mjs
 
       - uses: actions/upload-artifact@v4

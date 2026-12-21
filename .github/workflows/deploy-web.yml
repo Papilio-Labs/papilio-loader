@@ -47,6 +47,8 @@ jobs:
         run: npm run build --workspace=apps/web
 
       - name: Fetch latest ESP32 firmware
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/fetch-latest-firmware.mjs
 
       - name: Checkout papilioworks.com

@@ -138,6 +138,13 @@ async function main() {
     Accept: "application/vnd.github+json",
     "User-Agent": "papilio-loader-mcp-fetch-latest-firmware",
   };
+  // In CI, send the workflow's GITHUB_TOKEN: unauthenticated API calls share
+  // a small per-IP rate limit on hosted runners and fail with HTTP 403.
+  // Only the api.github.com metadata requests carry it, never the asset
+  // downloads below. Local runs without the variable work as before.
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
   console.log(`Fetching latest release metadata from ${RELEASES_API}, ${COMPANION_RELEASES_API}, and ${A2600_RELEASES_API}...`);
   const releaseResp = await fetch(RELEASES_API, { headers });
   if (!releaseResp.ok) {
