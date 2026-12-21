@@ -201,21 +201,21 @@
     <section class="flash-step" id="step-system-roms">
       <div class="flash-step-header">
         <span class="flash-step-num">+</span>
-        <h2>Install System ROMs (optional)</h2>
+        <h2>Install BIOS / System ROMs (optional)</h2>
       </div>
       <p class="flash-step-desc">
-        Some cores need a <strong>system ROM</strong> that is not part of the core: the Amiga Kickstart,
+        Some cores need a <strong>BIOS (system ROM)</strong> that is not part of the core: the Amiga Kickstart,
         the Atari ST TOS, the Mac Plus ROM and the C64's 1541 drive ROMs. Pick your own ROM file for each
         core you use and install it into the board's flash. It stays there when you change cores.
-        <strong>Game ROMs, disk images and cartridges do not go here</strong>: copy those to the SD card.
+        <strong>Game ROMs, disk images and cartridges are not BIOS files and do not go here</strong>: copy those to the SD card.
         Files are checked in this browser and sent only to your board over WiFi. We do not ship these ROMs;
         use dumps from your own machines or ROMs you are licensed to use (EmuTOS is free). Requires WiFi
         (a known device IP, see Step 1 or the tools below).
       </p>
       <div class="flash-row">
-        <button id="btn-sysrom-folder" class="btn btn-primary">Choose ROM folder&hellip;</button>
+        <button id="btn-sysrom-folder" class="btn btn-primary">Choose BIOS folder&hellip;</button>
         <input type="file" id="sysrom-folder-input" webkitdirectory multiple hidden>
-        <span class="flash-hint">Finds every system ROM in a folder (and its sub-folders) by looking inside the files, then installs the ones you tick. Nothing is read from folders you do not choose.</span>
+        <span class="flash-hint">Finds every BIOS / system ROM in a folder (and its sub-folders) by looking inside the files, then installs the ones you tick. Nothing is read from folders you do not choose.</span>
       </div>
       <p class="flash-status" id="status-sysrom-scan"></p>
       <div id="sysrom-plan"></div>

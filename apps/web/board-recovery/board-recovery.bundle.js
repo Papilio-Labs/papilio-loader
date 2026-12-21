@@ -11296,9 +11296,9 @@ function initFlashPage(doc = document) {
     planChecks.clear();
     planEl.textContent = "";
     if (!plan.assignments.length) {
-      setStatus(scanStatusEl, "No usable system ROMs were found in that folder. See \u201CWhich files do I need?\u201D below.", "error");
+      setStatus(scanStatusEl, "No usable BIOS / system ROMs were found in that folder. See \u201CWhich files do I need?\u201D below.", "error");
     } else {
-      setStatus(scanStatusEl, `Found ${plan.assignments.length} of ${SYSTEM_ROM_SLOTS.length} system ROMs. Tick the ones to install.`, "ok");
+      setStatus(scanStatusEl, `Found ${plan.assignments.length} of ${SYSTEM_ROM_SLOTS.length} BIOS / system ROMs. Tick the ones to install.`, "ok");
     }
     const table = doc.createElement("table");
     table.className = "flash-table";
