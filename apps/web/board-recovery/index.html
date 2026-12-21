@@ -212,7 +212,21 @@
         use dumps from your own machines or ROMs you are licensed to use (EmuTOS is free). Requires WiFi
         (a known device IP, see Step 1 or the tools below).
       </p>
-      <div id="system-rom-slots"></div>
+      <div class="flash-row">
+        <button id="btn-sysrom-folder" class="btn btn-primary">Choose ROM folder&hellip;</button>
+        <input type="file" id="sysrom-folder-input" webkitdirectory multiple hidden>
+        <span class="flash-hint">Finds every system ROM in a folder (and its sub-folders) by looking inside the files, then installs the ones you tick. Nothing is read from folders you do not choose.</span>
+      </div>
+      <p class="flash-status" id="status-sysrom-scan"></p>
+      <div id="sysrom-plan"></div>
+      <details class="flash-advanced" id="sysrom-want-details">
+        <summary>Which files do I need?</summary>
+        <ul id="sysrom-want"></ul>
+      </details>
+      <details class="flash-advanced">
+        <summary>Pick files one at a time instead</summary>
+        <div id="system-rom-slots"></div>
+      </details>
       <p class="flash-status" id="status-system-roms"></p>
     </section>
 

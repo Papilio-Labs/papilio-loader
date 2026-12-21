@@ -10032,7 +10032,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 4194304,
     sizes: [512 * KB],
     check: "kickstart",
-    help: "512 KB, the default. Decrypted ROM only."
+    help: "512 KB, the default. Decrypted ROM only.",
+    want: "Kickstart v3.1 rev 40.63 (A500/A600/A2000), 512 KB, decrypted."
   },
   {
     id: "ks13",
@@ -10042,7 +10043,8 @@ var SYSTEM_ROM_SLOTS = [
     sizes: [256 * KB, 512 * KB],
     check: "kickstart",
     copies: { [256 * KB]: [7602176] },
-    help: "256 KB (written twice, as NanoMig expects) or the 512 KB HDD-boot ROM."
+    help: "256 KB (written twice, as NanoMig expects) or the 512 KB HDD-boot ROM.",
+    want: "Kickstart v1.3 rev 34.5 (A500/A1000/A2000), 256 KB, or the 512 KB HDD-boot 1.3."
   },
   {
     id: "ks32",
@@ -10051,7 +10053,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 7864320,
     sizes: [512 * KB],
     check: "kickstart",
-    help: "512 KB."
+    help: "512 KB.",
+    want: "Kickstart v3.2, 512 KB, decrypted."
   },
   {
     id: "mac",
@@ -10060,7 +10063,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 4718592,
     sizes: [128 * KB],
     check: "macplus",
-    help: "128 KB plusrom.bin."
+    help: "128 KB plusrom.bin.",
+    want: 'Mac Plus ROM (plusrom.bin), 128 KB. Version 3 "Loud Harmonicas" (4D1F8172) is the usual one.'
   },
   {
     id: "tos-st",
@@ -10069,7 +10073,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 1048576,
     sizes: [192 * KB, 256 * KB],
     check: "none",
-    help: "192 KB TOS or 256 KB EmuTOS."
+    help: "192 KB TOS or 256 KB EmuTOS.",
+    want: "Atari TOS 1.04 for the ST (192 KB), or EmuTOS 256 KB (free)."
   },
   {
     id: "tos-ste",
@@ -10078,7 +10083,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 1310720,
     sizes: [192 * KB, 256 * KB],
     check: "none",
-    help: "192 KB TOS or 256 KB EmuTOS."
+    help: "192 KB TOS or 256 KB EmuTOS.",
+    want: "Atari TOS 1.62 for the STE (192 KB), or EmuTOS 256 KB (free)."
   },
   {
     id: "tos-st2",
@@ -10087,7 +10093,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 1572864,
     sizes: [192 * KB, 256 * KB],
     check: "none",
-    help: "Optional second ST ROM."
+    help: "Optional second ST ROM.",
+    want: "Atari TOS 2.06, 256 KB. Optional second ROM."
   },
   {
     id: "tos-ste2",
@@ -10096,7 +10103,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 1835008,
     sizes: [192 * KB, 256 * KB],
     check: "none",
-    help: "Optional second STE ROM."
+    help: "Optional second STE ROM.",
+    want: "Atari TOS 2.06, 256 KB. Optional second ROM."
   },
   {
     id: "c64-dolphin",
@@ -10105,7 +10113,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 2097152,
     sizes: [32 * KB],
     check: "none",
-    help: "32 KB, the default drive ROM."
+    help: "32 KB, the default drive ROM.",
+    want: "Dolphin DOS 2.0 for the 1541, 32 KB. The default drive ROM."
   },
   {
     id: "c64-cbm",
@@ -10114,7 +10123,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 2146304,
     sizes: [16 * KB],
     check: "none",
-    help: "16 KB, the stock 1541 ROM."
+    help: "16 KB, the stock 1541 ROM.",
+    want: "Commodore 1541 DOS 2.6 (CBM DOS), 16 KB."
   },
   {
     id: "c64-speed",
@@ -10123,7 +10133,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 2179072,
     sizes: [16 * KB],
     check: "none",
-    help: "16 KB, optional."
+    help: "16 KB, optional.",
+    want: "SpeedDOS Plus for the 1541, 16 KB. Optional."
   },
   {
     id: "c64-jiffy",
@@ -10132,7 +10143,8 @@ var SYSTEM_ROM_SLOTS = [
     addr: 2211840,
     sizes: [16 * KB],
     check: "none",
-    help: "16 KB, optional."
+    help: "16 KB, optional.",
+    want: "JiffyDOS 1541 ROM, 16 KB. Optional."
   }
 ];
 function kickstartChecksumOk(data) {
@@ -10189,6 +10201,139 @@ async function writeFlashOta(poster, ip, addr, body, onProgress, options = {}) {
   const reset = options.reset === false ? "&reset=0" : "";
   const url = `http://${ip}:${options.port ?? OTA_PORT}/fpga-flash-write?addr=0x${addr.toString(16)}${reset}`;
   return poster.post(url, body, onProgress);
+}
+
+// ../../packages/flasher-core/dist/rom-detect.js
+var KB2 = 1024;
+var CANDIDATE_SIZES = /* @__PURE__ */ new Set([16 * KB2, 32 * KB2, 128 * KB2, 192 * KB2, 256 * KB2, 512 * KB2]);
+function u16(d, o) {
+  return d[o] << 8 | d[o + 1];
+}
+function ascii(d, start, end) {
+  let s = "";
+  for (let i = start; i < Math.min(end, d.length); i++)
+    s += String.fromCharCode(d[i]);
+  return s;
+}
+var KICKSTART_NAMES = { 31: "1.0", 33: "1.2", 34: "1.3", 37: "2.04", 38: "2.05", 39: "3.0", 40: "3.1", 45: "3.1.4", 46: "3.1.4", 47: "3.2" };
+var MAC_ROMS = { 1293872865: "Mac Plus ROM v1", 1293871841: "Mac Plus ROM v2", 1293910386: "Mac Plus ROM v3" };
+var TOS_VERSIONS = {
+  256: { name: "TOS 1.00", slots: ["tos-st"] },
+  258: { name: "TOS 1.02", slots: ["tos-st"] },
+  260: { name: "TOS 1.04", slots: ["tos-st"] },
+  262: { name: "TOS 1.06", slots: ["tos-ste"] },
+  354: { name: "TOS 1.62", slots: ["tos-ste"] },
+  518: { name: "TOS 2.06", slots: ["tos-st2", "tos-ste2"] }
+};
+function identifyRom(fileName, data) {
+  const size = data.length;
+  const name = fileName.toLowerCase();
+  if (size >= 11 && ascii(data, 0, 11) === "AMIROMTYPE1") {
+    return {
+      label: "Encrypted Amiga Forever ROM",
+      slotIds: [],
+      confidence: "certain",
+      note: "Encrypted Cloanto ROM. It cannot be used; use a decrypted ROM or your own dump."
+    };
+  }
+  if ((size === 256 * KB2 || size === 512 * KB2) && kickstartChecksumOk(data)) {
+    const major = u16(data, 12);
+    const rev = u16(data, 14);
+    const ver = KICKSTART_NAMES[major];
+    const label = `Kickstart ${ver ?? `v${major}`} (${major}.${rev})`;
+    if (major === 40 && size === 512 * KB2)
+      return { label, slotIds: ["ks31"], confidence: "certain" };
+    if (major === 47 && size === 512 * KB2)
+      return { label, slotIds: ["ks32"], confidence: "certain" };
+    if (major === 34)
+      return { label, slotIds: ["ks13"], confidence: "certain" };
+    return { label, slotIds: [], confidence: "certain", note: `No slot for ${label}; NanoMig uses Kickstart 1.3, 3.1 or 3.2.` };
+  }
+  if (size === 128 * KB2) {
+    const { stored, computed } = macPlusChecksum(data);
+    if (stored === computed) {
+      return {
+        label: MAC_ROMS[stored] ?? "Mac ROM",
+        slotIds: MAC_ROMS[stored] ? ["mac"] : [],
+        confidence: MAC_ROMS[stored] ? "certain" : "likely",
+        note: MAC_ROMS[stored] ? void 0 : "A valid Mac ROM, but not a known Plus ROM; NanoMac needs a Plus ROM."
+      };
+    }
+  }
+  if (size === 192 * KB2 || size === 256 * KB2 || size === 512 * KB2) {
+    if (size === 256 * KB2 && ascii(data, 0, size).includes("EmuTOS")) {
+      return {
+        label: "EmuTOS 256 KB",
+        slotIds: ["tos-st", "tos-ste"],
+        confidence: "likely",
+        note: "EmuTOS runs on both ST and STE, so it is offered for both slots."
+      };
+    }
+    if (data[0] === 96) {
+      const tos = TOS_VERSIONS[u16(data, 2)];
+      if (tos)
+        return { label: tos.name, slotIds: tos.slots, confidence: "certain" };
+      return { label: `Atari TOS 0x${u16(data, 2).toString(16)}`, slotIds: [], confidence: "likely", note: "This TOS version has no slot (MiSTeryNano supports ST and STE TOS)." };
+    }
+  }
+  if (size === 32 * KB2 || size === 16 * KB2) {
+    if (/dolphin/.test(name) && size === 32 * KB2)
+      return { label: "Dolphin DOS 2 (by file name)", slotIds: ["c64-dolphin"], confidence: "likely" };
+    if (/jiffy/.test(name) && size === 16 * KB2)
+      return { label: "JiffyDOS (by file name)", slotIds: ["c64-jiffy"], confidence: "likely" };
+    if (/speed/.test(name) && size === 16 * KB2)
+      return { label: "SpeedDOS Plus (by file name)", slotIds: ["c64-speed"], confidence: "likely" };
+    if (/(cbm|1541|325302|901229|dos2\.?6)/.test(name) && size === 16 * KB2)
+      return {
+        label: "CBM 1541 DOS (by file name)",
+        slotIds: ["c64-cbm"],
+        confidence: "guess",
+        note: "Matched by name and size only."
+      };
+  }
+  return null;
+}
+var RANK = { certain: 3, likely: 2, guess: 1 };
+function planRomFolder(files) {
+  const best = /* @__PURE__ */ new Map();
+  const notUsed = [];
+  for (const file of files) {
+    const identity = identifyRom(file.path.split("/").pop() ?? file.path, file.data);
+    if (!identity)
+      continue;
+    if (!identity.slotIds.length) {
+      notUsed.push({ path: file.path, reason: `${identity.label}: ${identity.note ?? "no slot"}` });
+      continue;
+    }
+    for (const id of identity.slotIds) {
+      const rank2 = RANK[identity.confidence];
+      const cur = best.get(id);
+      const depth = (f) => f.path.split("/").length;
+      if (!cur)
+        best.set(id, { file, identity, rank: rank2, others: [] });
+      else if (rank2 > cur.rank || rank2 === cur.rank && depth(file) < depth(cur.file)) {
+        best.set(id, { file, identity, rank: rank2, others: [...cur.others, cur.file.path] });
+      } else
+        cur.others.push(file.path);
+    }
+  }
+  const assignments = [];
+  const missing = [];
+  for (const slot of SYSTEM_ROM_SLOTS) {
+    const hit = best.get(slot.id);
+    if (!hit) {
+      missing.push(slot);
+      continue;
+    }
+    const check = checkSystemRom(slot, hit.file.data);
+    if (!check.ok) {
+      notUsed.push({ path: hit.file.path, reason: check.errors.join(" ") });
+      missing.push(slot);
+      continue;
+    }
+    assignments.push({ slot, file: hit.file, identity: hit.identity, check, alsoFound: hit.others });
+  }
+  return { assignments, notUsed, missing };
 }
 
 // ../../packages/loader-ui/src/dom.js
@@ -11079,6 +11224,7 @@ function initFlashPage(doc = document) {
     }
   }
   function updateSystemRomsEnabled() {
+    if (typeof updateFolderInstallEnabled === "function") updateFolderInstallEnabled();
     for (const entry of sysRomRows.values()) entry.button.disabled = !(entry.bytes && deviceIp);
   }
   async function installSystemRom(entry) {
@@ -11114,6 +11260,175 @@ function initFlashPage(doc = document) {
     }
   }
   renderSystemRoms();
+  const planEl = doc.getElementById("sysrom-plan");
+  const scanStatusEl = doc.getElementById("status-sysrom-scan");
+  let folderPlan = null;
+  const planChecks = /* @__PURE__ */ new Map();
+  const wantEl = doc.getElementById("sysrom-want");
+  if (wantEl) {
+    for (const slot of SYSTEM_ROM_SLOTS) {
+      const li = doc.createElement("li");
+      li.textContent = `${slot.label} (${slot.group}): ${slot.want}`;
+      wantEl.appendChild(li);
+    }
+  }
+  async function scanDirectoryHandle(dirHandle, prefix, out, state, depth = 0) {
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (state.count++ > 5e3) throw new Error("That folder has too many files (more than 5000). Choose a smaller folder.");
+      if (handle.kind === "directory") {
+        if (depth < 4) await scanDirectoryHandle(handle, `${prefix}${name}/`, out, state, depth + 1);
+      } else {
+        const file = await handle.getFile();
+        if (CANDIDATE_SIZES.has(file.size)) out.push({ path: `${prefix}${name}`, data: new Uint8Array(await file.arrayBuffer()) });
+      }
+    }
+  }
+  async function scanFileList(fileList) {
+    const out = [];
+    if (fileList.length > 5e3) throw new Error("That folder has too many files (more than 5000). Choose a smaller folder.");
+    for (const file of fileList) {
+      if (CANDIDATE_SIZES.has(file.size)) out.push({ path: file.webkitRelativePath || file.name, data: new Uint8Array(await file.arrayBuffer()) });
+    }
+    return out;
+  }
+  function showFolderPlan(plan) {
+    folderPlan = plan;
+    planChecks.clear();
+    planEl.textContent = "";
+    if (!plan.assignments.length) {
+      setStatus(scanStatusEl, "No usable system ROMs were found in that folder. See \u201CWhich files do I need?\u201D below.", "error");
+    } else {
+      setStatus(scanStatusEl, `Found ${plan.assignments.length} of ${SYSTEM_ROM_SLOTS.length} system ROMs. Tick the ones to install.`, "ok");
+    }
+    const table = doc.createElement("table");
+    table.className = "flash-table";
+    for (const a of plan.assignments) {
+      const tr = doc.createElement("tr");
+      const tdCheck = doc.createElement("td");
+      const cb = doc.createElement("input");
+      cb.type = "checkbox";
+      const writable = loaderCanWrite(a.slot.addr);
+      cb.checked = a.identity.confidence !== "guess" && writable;
+      cb.addEventListener("change", updateFolderInstallEnabled);
+      tdCheck.appendChild(cb);
+      planChecks.set(a.slot.id, cb);
+      const notes = [a.identity.label];
+      if (a.identity.confidence !== "certain") notes.push(a.identity.confidence === "likely" ? "likely match" : "guess: check the name");
+      if (a.identity.note) notes.push(a.identity.note);
+      if (a.alsoFound.length) notes.push(`also found: ${a.alsoFound.join(", ")}`);
+      if (!writable) notes.push("needs a newer Papilio ESP Bootloader (it refuses writes below 0x200000)");
+      for (const text of [a.slot.label, a.file.path, notes.join(" \u2014 ")]) {
+        const td = doc.createElement("td");
+        td.textContent = text;
+        tr.appendChild(td);
+      }
+      tr.insertBefore(tdCheck, tr.firstChild);
+      table.appendChild(tr);
+    }
+    planEl.appendChild(table);
+    const extras = [];
+    if (plan.notUsed.length) extras.push(`Not used: ${plan.notUsed.map((n) => `${n.path} (${n.reason})`).join("; ")}`);
+    if (plan.missing.length) extras.push(`Nothing found for: ${plan.missing.map((m) => m.label).join(", ")}`);
+    for (const text of extras) {
+      const p = doc.createElement("p");
+      p.className = "flash-hint";
+      p.textContent = text;
+      planEl.appendChild(p);
+    }
+    if (plan.assignments.length) {
+      const btn = doc.createElement("button");
+      btn.className = "btn btn-primary";
+      btn.id = "btn-sysrom-install-selected";
+      btn.addEventListener("click", installFolderSelection);
+      planEl.appendChild(btn);
+      const progress = doc.createElement("div");
+      progress.className = "progress";
+      progress.id = "progress-sysrom-folder";
+      progress.hidden = true;
+      progress.innerHTML = '<div class="progress-bar" style="width:0%"></div>';
+      planEl.appendChild(progress);
+      updateFolderInstallEnabled();
+    }
+  }
+  function selectedAssignments() {
+    if (!folderPlan) return [];
+    return folderPlan.assignments.filter((a) => planChecks.get(a.slot.id)?.checked);
+  }
+  function updateFolderInstallEnabled() {
+    const btn = doc.getElementById("btn-sysrom-install-selected");
+    if (!btn) return;
+    const n = selectedAssignments().length;
+    btn.textContent = `Install ${n} selected ROM${n === 1 ? "" : "s"}`;
+    btn.disabled = !(n && deviceIp);
+    btn.title = deviceIp ? "" : "Needs the board's WiFi IP (Step 1 or Advanced tools).";
+  }
+  async function runFolderScan(scanner) {
+    setStatus(scanStatusEl, "Reading the folder\u2026");
+    planEl.textContent = "";
+    try {
+      showFolderPlan(planRomFolder(await scanner()));
+    } catch (err2) {
+      if (err2?.name === "AbortError") {
+        setStatus(scanStatusEl, "");
+        return;
+      }
+      log(`ROM folder scan failed: ${err2.message}`);
+      setStatus(scanStatusEl, `Could not read the folder: ${err2.message}`, "error");
+    }
+  }
+  const folderBtn = doc.getElementById("btn-sysrom-folder");
+  const folderInput = doc.getElementById("sysrom-folder-input");
+  folderBtn?.addEventListener("click", () => {
+    if (typeof window.showDirectoryPicker === "function") {
+      runFolderScan(async () => {
+        const dir = await window.showDirectoryPicker({ mode: "read" });
+        const out = [];
+        await scanDirectoryHandle(dir, `${dir.name}/`, out, { count: 0 });
+        return out;
+      });
+    } else {
+      folderInput?.click();
+    }
+  });
+  folderInput?.addEventListener("change", () => {
+    if (folderInput.files?.length) runFolderScan(() => scanFileList(folderInput.files));
+  });
+  async function installFolderSelection() {
+    const chosen = selectedAssignments();
+    if (!chosen.length || !deviceIp) return;
+    const names = chosen.map((a) => `${a.slot.label} (flash 0x${a.slot.addr.toString(16).toUpperCase()})`).join("\n");
+    if (!window.confirm(`Install these ROMs? Each replaces whatever is in its slot. Other slots and the core are not touched.
+
+${names}`)) return;
+    const btn = doc.getElementById("btn-sysrom-install-selected");
+    const progress = doc.getElementById("progress-sysrom-folder");
+    if (btn) btn.disabled = true;
+    if (progress) progress.hidden = false;
+    const writes = chosen.flatMap((a) => a.check.writes.map((w) => ({ label: a.slot.label, ...w })));
+    try {
+      const ip = await enterLoader(scanStatusEl, "ota");
+      for (let i = 0; i < writes.length; i++) {
+        const w = writes[i];
+        setStatus(scanStatusEl, `Writing ${w.label} to 0x${w.addr.toString(16).toUpperCase()} (${i + 1}/${writes.length})\u2026`);
+        log(await writeFlashOta(otaPoster, ip, w.addr, w.data, (loaded, total) => {
+          const bar = progress?.querySelector(".progress-bar");
+          if (bar && total) bar.style.width = `${Math.round(100 * loaded / total)}%`;
+        }, { reset: i === writes.length - 1 }));
+      }
+      setStatus(scanStatusEl, "ROMs written and verified by the board. Restarting FPGA-Companion\u2026");
+      if (!await returnToCompanion(ip)) {
+        throw new Error("the ROMs were written, but the board did not come back to FPGA-Companion. Press RESET on the board.");
+      }
+      setStatus(scanStatusEl, `Installed ${chosen.length} system ROM${chosen.length === 1 ? "" : "s"}: ${chosen.map((a) => a.slot.label).join(", ")}.`, "ok");
+    } catch (err2) {
+      log(`System ROM install failed: ${err2.message}`);
+      const hint = /HTTP 4\d\d/.test(err2.message) ? " The board's bootloader may be too old for one of these addresses." : "";
+      setStatus(scanStatusEl, `Install failed: ${err2.message}.${hint}`, "error");
+    } finally {
+      if (progress) progress.hidden = true;
+      updateFolderInstallEnabled();
+    }
+  }
   els.btnFlashA2600?.addEventListener("click", flashBundledA2600);
   els.btnLoadRom?.addEventListener("click", loadBundledRom);
 }
