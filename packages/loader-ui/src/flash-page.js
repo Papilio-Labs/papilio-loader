@@ -1098,10 +1098,29 @@ export function initFlashPage(doc = document) {
 
   const wantEl = doc.getElementById("sysrom-want");
   if (wantEl) {
+    // One small heading per core, then a two-column table: ROM name, what to look for.
+    const groups = new Map();
     for (const slot of SYSTEM_ROM_SLOTS) {
-      const li = doc.createElement("li");
-      li.textContent = `${slot.label} (${slot.group}): ${slot.want}`;
-      wantEl.appendChild(li);
+      if (!groups.has(slot.group)) groups.set(slot.group, []);
+      groups.get(slot.group).push(slot);
+    }
+    for (const [group, slots] of groups) {
+      const heading = doc.createElement("h4");
+      heading.className = "sysrom-group";
+      heading.textContent = group;
+      wantEl.appendChild(heading);
+      const table = doc.createElement("table");
+      table.className = "flash-table";
+      for (const slot of slots) {
+        const tr = doc.createElement("tr");
+        for (const text of [slot.label, slot.want]) {
+          const td = doc.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        table.appendChild(tr);
+      }
+      wantEl.appendChild(table);
     }
   }
 
