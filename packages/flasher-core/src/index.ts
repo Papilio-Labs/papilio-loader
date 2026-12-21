@@ -12,3 +12,5 @@ export * from "./image-type.js";
 export * from "./nvs-image.js";
 export * from "./lifecycle.js";
 export * from "./gowin-fs.js";
+export * from "./system-roms.js";
+export * from "./rom-detect.js";
