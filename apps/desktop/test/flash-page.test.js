@@ -19,6 +19,12 @@ vi.mock("@papilio-loader/flasher-core", () => ({
   },
   createBrowserXhrPoster: () => ({}),
   provisionBoardOverUsb: mocks.provision,
+  SYSTEM_ROM_SLOTS: [],
+  CANDIDATE_SIZES: [],
+  planRomFolder: () => ({ found: [], missing: [] }),
+  checkSystemRom: () => ({ ok: false }),
+  loaderCanWrite: () => true,
+  writeFlashOta: async () => ({}),
   watchProvisioningLine: (line, { onIp }) => {
     if (line === "connected") onIp("192.0.2.1");
   },
