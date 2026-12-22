@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspace=packages/flasher-core && npm run build --workspace=apps/web",
-    "test": "npm run test --workspace=packages/flasher-core && npm run test --workspace=apps/desktop",
+    "test": "npm run build --workspace=packages/flasher-core && npm run test --workspace=packages/flasher-core && npm run test --workspace=apps/desktop",
     "dev:web": "npm run build --workspace=apps/web && npm run serve --workspace=apps/web",
     "dev:desktop": "npm run start --workspace=apps/desktop"
   },

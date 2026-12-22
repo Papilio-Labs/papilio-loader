@@ -71,6 +71,15 @@ describe("loadGame", () => {
     expect(board.upload).not.toHaveBeenCalled();
   });
 
+  it("checks an SD-only BIOS before replacing the core, so nothing changes when it's missing", async () => {
+    const board = fakeBoard(status('PAPILIO_CORE id=0x02 name="C64Nano"'), false);
+    const confirm = vi.fn(async () => true);
+    await expect(loadGame({ core: trs80, fileName: "ldos.dsk", data: game, board, confirmCoreSwitch: confirm }))
+      .rejects.toMatchObject({ reason: "bios-missing" });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(board.installCore).not.toHaveBeenCalled();
+  });
+
   it("only notes a missing SD Kickstart, since the Amiga falls back to flash", async () => {
     const board = fakeBoard(status('PAPILIO_CORE id=0x04 name="NanoMig"'), false);
     const r = await loadGame({ core: amiga, fileName: "wb.adf", data: game, board, confirmCoreSwitch: async () => true });

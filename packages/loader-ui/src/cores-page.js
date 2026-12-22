@@ -308,7 +308,9 @@ export function initCoresPage(options = {}) {
       await runLoad(core, file, cardEls.get(core.id).state);
       return;
     }
-    setStatus(els.dropStatus, `${file.name} could be for more than one system. Which one?`);
+    setStatus(els.dropStatus, id.candidates.length === 1
+      ? `${file.name} might be for the ${id.candidates[0].core.name} (${id.candidates[0].reason}). Is it?`
+      : `${file.name} could be for more than one system. Which one?`);
     for (const c of id.candidates) {
       const b = doc.createElement("button");
       b.className = "btn btn-outline";

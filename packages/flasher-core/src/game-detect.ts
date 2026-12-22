@@ -72,6 +72,13 @@ function contentRules(ext: string, data: Uint8Array): Rule[] {
   return hits;
 }
 
+/** Apple II 5.25" disk images in sector order (.dsk/.do/.po): the IIe core only takes .nib. */
+const APPLE_SECTOR_DISK = 143360;
+/** TRS-80 JV1 disks are whole tracks of 10 x 256-byte sectors. */
+function looksLikeJv1(size: number): boolean {
+  return size > 0 && size % 2560 === 0 && size / 2560 <= 80;
+}
+
 /**
  * Which system a file is for. "game" lists every system that could take it,
  * best first; the owner picks when the first two have the same confidence.
@@ -83,6 +90,10 @@ export function identifyGame(fileName: string, data: Uint8Array, catalog: CoreCa
   // 1541 DOS ROMs are matched by name only ("guess"), so those need a ROM-like extension too.
   const rom = identifyRom(fileName, data);
   if (rom && (rom.confidence !== "guess" || ext === "rom" || ext === "bin")) return { kind: "bios", rom };
+
+  if ((ext === "dsk" || ext === "do" || ext === "po") && data.length === APPLE_SECTOR_DISK) {
+    return { kind: "unknown", reason: "This looks like an Apple II disk in .dsk/.po order. The Apple IIe core only takes .nib disks, so convert it to .nib first." };
+  }
 
   if (ext === "zip") {
     return { kind: "unknown", reason: "Arcade game zips aren't supported by the Loader yet." };
@@ -99,12 +110,19 @@ export function identifyGame(fileName: string, data: Uint8Array, catalog: CoreCa
 
   for (const hit of contentRules(ext, data)) add(hit.coreId, hit.confidence, hit.reason);
 
-  // Extension matches, narrowed by the sizes a type accepts.
+  // Extension matches, narrowed by the sizes a type accepts. A .dsk is used by
+  // several machines, so a non-Mac .dsk is only a guess at the TRS-80, and
+  // only when its size fits whole JV1 tracks; a guess is never acted on
+  // without the owner confirming the system.
   for (const core of catalog.cores) {
     for (const type of core.games) {
       if (!type.ext.includes(ext)) continue;
       if (type.sizes && !type.sizes.includes(data.length)) continue;
       if (type.maxSize && data.length > type.maxSize) continue;
+      if (ext === "dsk" && core.id === "trs80") {
+        if (looksLikeJv1(data.length)) add(core.id, "guess", "TRS-80 disk size (.dsk is shared with other machines)");
+        continue;
+      }
       add(core.id, "likely", `.${ext} file`);
     }
   }
@@ -120,8 +138,13 @@ export function identifyGame(fileName: string, data: Uint8Array, catalog: CoreCa
   return { kind: "game", candidates };
 }
 
-/** True when the owner has to choose: no candidate, or the best two are equally sure. */
+/**
+ * True when the owner has to choose or confirm the system before anything
+ * happens on the board: the best two candidates are equally sure, or the best
+ * is only a guess.
+ */
 export function needsSystemChoice(id: GameIdentity): boolean {
   if (id.kind !== "game") return false;
+  if (id.candidates[0].confidence === "guess") return true;
   return id.candidates.length > 1 && id.candidates[0].confidence === id.candidates[1].confidence;
 }

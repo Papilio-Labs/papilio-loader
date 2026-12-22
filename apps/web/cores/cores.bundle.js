@@ -267,6 +267,20 @@ async function romExistsOta(ip, dir, name, port = OTA_PORT, timeoutMs = 3e3) {
     clearTimeout(timeout);
   }
 }
+async function hideOsdOta(ip, port = OTA_PORT, timeoutMs = 1e4) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`http://${ip}:${port}/type`, { method: "POST", body: "{hide}", signal: controller.signal });
+      if (res.ok || res.status === 404)
+        return;
+    } catch {
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}
 function createBrowserXhrPoster() {
   return {
     post(url, body, onProgress) {
@@ -5517,11 +5531,18 @@ function contentRules(ext, data) {
     hits.push({ coreId: "macplus", confidence: "certain", reason: "Mac 400/800 KB floppy size" });
   return hits;
 }
+var APPLE_SECTOR_DISK = 143360;
+function looksLikeJv1(size) {
+  return size > 0 && size % 2560 === 0 && size / 2560 <= 80;
+}
 function identifyGame(fileName, data, catalog = CORE_CATALOG) {
   const ext = extOf(fileName);
   const rom = identifyRom(fileName, data);
   if (rom && (rom.confidence !== "guess" || ext === "rom" || ext === "bin"))
     return { kind: "bios", rom };
+  if ((ext === "dsk" || ext === "do" || ext === "po") && data.length === APPLE_SECTOR_DISK) {
+    return { kind: "unknown", reason: "This looks like an Apple II disk in .dsk/.po order. The Apple IIe core only takes .nib disks, so convert it to .nib first." };
+  }
   if (ext === "zip") {
     return { kind: "unknown", reason: "Arcade game zips aren't supported by the Loader yet." };
   }
@@ -5545,6 +5566,11 @@ function identifyGame(fileName, data, catalog = CORE_CATALOG) {
         continue;
       if (type.maxSize && data.length > type.maxSize)
         continue;
+      if (ext === "dsk" && core.id === "trs80") {
+        if (looksLikeJv1(data.length))
+          add(core.id, "guess", "TRS-80 disk size (.dsk is shared with other machines)");
+        continue;
+      }
       add(core.id, "likely", `.${ext} file`);
     }
   }
@@ -5560,6 +5586,8 @@ function identifyGame(fileName, data, catalog = CORE_CATALOG) {
 function needsSystemChoice(id) {
   if (id.kind !== "game")
     return false;
+  if (id.candidates[0].confidence === "guess")
+    return true;
   return id.candidates.length > 1 && id.candidates[0].confidence === id.candidates[1].confidence;
 }
 
@@ -5625,6 +5653,20 @@ async function loadGame(opts) {
   const { core, board } = opts;
   const say = opts.onStatus ?? (() => {
   });
+  const notes = [];
+  for (const bios of core.bios.filter((b) => b.required && b.store !== "flash")) {
+    const exists = await board.romExists(core.romDir, bios.sdFile);
+    if (exists === false && bios.store === "sd") {
+      throw new LoadGameStopped(`${core.name} needs ${bios.sdFile} in /roms/${core.romDir}/ on the SD card first. ${bios.note ?? ""}`.trim(), "bios-missing");
+    }
+    if (exists === false)
+      notes.push(`/roms/${core.romDir}/${bios.sdFile} isn't on the SD card, so ${core.name} will use the copy in flash if there is one.`);
+    if (exists === null)
+      notes.push(`This FPGA-Companion can't check the SD card for ${bios.sdFile}; update it to get that check.`);
+  }
+  for (const bios of core.bios.filter((b) => b.required && b.store === "flash")) {
+    notes.push(`${core.name} needs its BIOS in flash (${bios.note ?? bios.slot}). If the game doesn't start, install it from BIOS / System ROMs.`);
+  }
   say("Checking which core is on the board\u2026");
   const check = checkRunningCore(await board.status(), core, opts.lastWrittenId);
   let coreInstalled = false;
@@ -5635,21 +5677,9 @@ async function loadGame(opts) {
     await board.installCore(core);
     coreInstalled = true;
   }
-  const notes = [];
-  for (const bios of core.bios.filter((b) => b.required)) {
-    if (bios.store === "flash") {
-      notes.push(`${core.name} needs its BIOS in flash (${bios.note ?? bios.slot}). If the game doesn't start, install it from BIOS / System ROMs.`);
-      continue;
-    }
-    const exists = await board.romExists(core.romDir, bios.sdFile);
-    if (exists === false && bios.store === "sd") {
-      throw new LoadGameStopped(`${core.name} needs ${bios.sdFile} in /roms/${core.romDir}/ on the SD card first. ${bios.note ?? ""}`.trim(), "bios-missing");
-    }
-    if (exists === false)
-      notes.push(`/roms/${core.romDir}/${bios.sdFile} isn't on the SD card, so ${core.name} will use the copy in flash if there is one.`);
-    if (exists === null)
-      notes.push(`This FPGA-Companion can't check the SD card for ${bios.sdFile}; update it to get that check.`);
-  }
+  if (board.hideOsd)
+    await board.hideOsd().catch(() => {
+    });
   say(`Uploading ${opts.fileName}\u2026`);
   const reply = await board.upload(core.romDir, opts.fileName, opts.data);
   return { coreInstalled, notes, reply };
@@ -5860,6 +5890,7 @@ function initCoresPage(options = {}) {
         running = core;
       },
       romExists: (dir, name) => romExistsOta(ip(), dir, name),
+      hideOsd: () => hideOsdOta(ip()),
       upload: (dir, name, data) => uploadRomOta(poster, ip(), name, data, (done, total) => setStatus(state, `Uploading ${name}\u2026 ${Math.round(done / total * 100)}%`), OTA_PORT, { dir })
     };
   }
@@ -5940,7 +5971,7 @@ function initCoresPage(options = {}) {
       await runLoad(core, file, cardEls.get(core.id).state);
       return;
     }
-    setStatus(els.dropStatus, `${file.name} could be for more than one system. Which one?`);
+    setStatus(els.dropStatus, id.candidates.length === 1 ? `${file.name} might be for the ${id.candidates[0].core.name} (${id.candidates[0].reason}). Is it?` : `${file.name} could be for more than one system. Which one?`);
     for (const c of id.candidates) {
       const b = doc.createElement("button");
       b.className = "btn btn-outline";

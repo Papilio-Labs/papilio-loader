@@ -134,6 +134,22 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
   const { core, board } = opts;
   const say = opts.onStatus ?? (() => {});
 
+  // BIOS files on the SD card are checked before anything changes on the
+  // board: Companion answers /rom-exists whatever core runs, so a missing
+  // SD-only BIOS stops the load without replacing the core first.
+  const notes: string[] = [];
+  for (const bios of core.bios.filter((b) => b.required && b.store !== "flash")) {
+    const exists = await board.romExists(core.romDir, bios.sdFile!);
+    if (exists === false && bios.store === "sd") {
+      throw new LoadGameStopped(`${core.name} needs ${bios.sdFile} in /roms/${core.romDir}/ on the SD card first. ${bios.note ?? ""}`.trim(), "bios-missing");
+    }
+    if (exists === false) notes.push(`/roms/${core.romDir}/${bios.sdFile} isn't on the SD card, so ${core.name} will use the copy in flash if there is one.`);
+    if (exists === null) notes.push(`This FPGA-Companion can't check the SD card for ${bios.sdFile}; update it to get that check.`);
+  }
+  for (const bios of core.bios.filter((b) => b.required && b.store === "flash")) {
+    notes.push(`${core.name} needs its BIOS in flash (${bios.note ?? bios.slot}). If the game doesn't start, install it from BIOS / System ROMs.`);
+  }
+
   say("Checking which core is on the board…");
   const check = checkRunningCore(await board.status(), core, opts.lastWrittenId);
   let coreInstalled = false;
@@ -142,20 +158,6 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
     say(`Putting the ${core.name} core on the board…`);
     await board.installCore(core);
     coreInstalled = true;
-  }
-
-  const notes: string[] = [];
-  for (const bios of core.bios.filter((b) => b.required)) {
-    if (bios.store === "flash") {
-      notes.push(`${core.name} needs its BIOS in flash (${bios.note ?? bios.slot}). If the game doesn't start, install it from BIOS / System ROMs.`);
-      continue;
-    }
-    const exists = await board.romExists(core.romDir, bios.sdFile!);
-    if (exists === false && bios.store === "sd") {
-      throw new LoadGameStopped(`${core.name} needs ${bios.sdFile} in /roms/${core.romDir}/ on the SD card first. ${bios.note ?? ""}`.trim(), "bios-missing");
-    }
-    if (exists === false) notes.push(`/roms/${core.romDir}/${bios.sdFile} isn't on the SD card, so ${core.name} will use the copy in flash if there is one.`);
-    if (exists === null) notes.push(`This FPGA-Companion can't check the SD card for ${bios.sdFile}; update it to get that check.`);
   }
 
   if (board.hideOsd) await board.hideOsd().catch(() => {});

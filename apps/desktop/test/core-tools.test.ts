@@ -94,6 +94,16 @@ describe("core MCP tools", () => {
     expect(board.uploads).toEqual([]);
   });
 
+  it("asks for core= instead of guessing a .dsk's system", async () => {
+    const board = await fakeCompanion('PAPILIO_CORE id=0x02 name="C64Nano"');
+    const client = await connect();
+    const file = await gameFile("ldos.dsk", new Uint8Array(89600));
+    const r = await client.callTool({ name: "load_game", arguments: { ip: "127.0.0.1", http_port: board.port, file_path: file, allow_core_switch: true } });
+    expect(r.isError).toBe(true);
+    expect(parse(r).error).toMatch(/core=/);
+    expect(board.uploads).toEqual([]);
+  });
+
   it("refuses system ROMs as games", async () => {
     const board = await fakeCompanion('PAPILIO_CORE id=0x04 name="NanoMig"');
     const client = await connect();

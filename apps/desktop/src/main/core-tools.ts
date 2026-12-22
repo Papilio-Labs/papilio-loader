@@ -20,6 +20,7 @@ import {
   findCore,
   gameExtensions,
   identifyGame,
+  needsSystemChoice,
   installCoreOverWifi,
   loadGame,
   matchRunningCore,
@@ -164,8 +165,8 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
           const id = identifyGame(fileName, data);
           if (id.kind === "bios") return fail(`${fileName} is a system ROM (${id.rom.label}), not a game. Install it with the BIOS / System ROMs tools.`);
           if (id.kind === "unknown") return fail(id.reason);
-          if (id.candidates.length > 1 && id.candidates[0].confidence === id.candidates[1].confidence) {
-            return fail(`${fileName} could be for ${id.candidates.map((c) => c.core.id).join(" or ")}. Call again with core=.`);
+          if (needsSystemChoice(id)) {
+            return fail(`${fileName} could be for ${id.candidates.map((c) => c.core.id).join(" or ")}, and the file alone doesn't settle it. Ask the user which system, then call again with core=.`);
           }
           core = id.candidates[0].core;
         }

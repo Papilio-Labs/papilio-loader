@@ -40,6 +40,15 @@ describe("identifyGame", () => {
   it("tells a Mac floppy from a TRS-80 disk by size", () => {
     expect(ids(identifyGame("system.dsk", bytes(800 * KB)))).toEqual(["macplus"]);
     expect(ids(identifyGame("ldos.dsk", bytes(89600)))).toEqual(["trs80"]);
+    // a .dsk is only a guess at the TRS-80, so the owner confirms first
+    expect(needsSystemChoice(identifyGame("ldos.dsk", bytes(89600)))).toBe(true);
+  });
+
+  it("never sends an Apple II .dsk to the TRS-80", () => {
+    const r = identifyGame("karateka.dsk", bytes(143360));
+    expect(r.kind).toBe("unknown");
+    if (r.kind === "unknown") expect(r.reason).toMatch(/\.nib/);
+    expect(identifyGame("odd.dsk", bytes(100001)).kind).toBe("unknown");
   });
 
   it("falls back to the extension", () => {
