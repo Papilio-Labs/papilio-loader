@@ -3,9 +3,10 @@
 Jack approved the plan "Retrocade cores in the Papilio Loader" and said "Start the bench test" (Dec 22). Work on gamepc in C:\development (repos already cloned there or clone fresh). Nothing in Papilio-Labs/papilio-loader gets merged to main: merging deploys papilioworks.com/cores, which is Jack's call after this test.
 
 ## 1. FPGA-Companion (Papilio-Retrocade/FPGA-Companion)
-- The 1 MB upload fix runs as its own task ("Remove the 1 MB upload limit from FPGA Companion"); Jack asked for that one to be merged to main. Make sure it is on main first (patch: patches/companion/0001-rom-load-no-1mb-cap.patch in papilio-loader feature/cores-mcp).
-- Then apply patches/companion/0002-core-info-rom-dir-rom-exists.patch (git am, after 0001): status page line `PAPILIO_CORE id=0x.. name=".." version=".."`, PAPILIO_FEATURES adds `core-info rom-dir rom-exists`, `POST /rom-load?dir=<core>` saves into /roms/<core>/, `GET /rom-exists?dir=&name=` answers "yes <bytes>" or 404 "no". Only syntax-checked against stub headers in the cloud; build with ESP-IDF.
-- Same handling as the 1 MB fix (merge to main, release v2.2.11) once the bench checks below pass. Release notes: say what was and wasn't tested.
+- **Update Dec 22 02:45 UTC:** the 1 MB upload fix is already on Companion main as 1f17469 (pushed and tested with a 4 MB SNES ROM by a separate gamepc session). Don't apply it again; the 0001 patch was removed from this folder.
+- On current main (1f17469 or later), `git am patches/companion/0002-core-info-rom-dir-rom-exists.patch`. It was regenerated on top of 1f17469 and applies cleanly there. It adds: status page line `PAPILIO_CORE id=0x.. name=".." version=".."`, PAPILIO_FEATURES `core-info rom-dir rom-exists`, `POST /rom-load?dir=<core>` saving into /roms/<core>/, and `GET /rom-exists?dir=&name=` answering "yes <bytes>" or 404 "no". Only syntax-checked against stub headers in the cloud; build with ESP-IDF (idf.py, esp32s3).
+- Push to Companion main once the board checks pass (Jack approved no-PR merges); if a check fails, push it to feature/core-info instead. Don't tag or release without asking Jack.
+- Uploads run at about 23 KB/s, so a 4 MB file takes about 3 minutes: give curl a long timeout (for example `-m 600`). The Loader's own upload timeouts already allow for this.
 
 ## 2. Loader (Papilio-Labs/papilio-loader, branch feature/cores-mcp; contains all four branches)
 - `npm ci && npm test` (expect 128 flasher-core + 54 desktop tests passing).
