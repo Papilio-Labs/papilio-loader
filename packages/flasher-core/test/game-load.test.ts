@@ -41,6 +41,20 @@ describe("loadGame", () => {
     expect(r.coreInstalled).toBe(true);
   });
 
+  it("closes the OSD before the upload so Companion inserts the game", async () => {
+    const order: string[] = [];
+    const board = { ...fakeBoard(status('PAPILIO_CORE id=0x00 name="SNES"')), hideOsd: vi.fn(async () => { order.push("hide"); }) };
+    board.upload.mockImplementation(async () => { order.push("upload"); return "ok"; });
+    await loadGame({ core: snes, fileName: "z.sfc", data: game, board, confirmCoreSwitch: async () => true });
+    expect(order).toEqual(["hide", "upload"]);
+  });
+
+  it("still uploads when closing the OSD fails", async () => {
+    const board = { ...fakeBoard(status('PAPILIO_CORE id=0x00 name="SNES"')), hideOsd: vi.fn(async () => { throw new Error("no /type"); }) };
+    await loadGame({ core: snes, fileName: "z.sfc", data: game, board, confirmCoreSwitch: async () => true });
+    expect(board.upload).toHaveBeenCalled();
+  });
+
   it("changes nothing when the owner says no", async () => {
     const board = fakeBoard(status('PAPILIO_CORE id=0x02 name="C64Nano"'));
     await expect(loadGame({ core: snes, fileName: "z.sfc", data: game, board, confirmCoreSwitch: async () => false }))

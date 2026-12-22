@@ -98,6 +98,11 @@ export interface BoardAccess {
   romExists(dir: string, name: string): Promise<boolean | null>;
   /** Upload the game into /roms/<dir>/ and insert it. Returns Companion's reply. */
   upload(dir: string, name: string, data: Uint8Array): Promise<string>;
+  /**
+   * Close FPGA-Companion's OSD menu. Companion saves an upload but skips inserting it while the menu is
+   * open, and a freshly switched core comes up with it open. Best effort: errors are ignored.
+   */
+  hideOsd?(): Promise<void>;
 }
 
 export interface LoadGameOptions {
@@ -153,6 +158,7 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
     if (exists === null) notes.push(`This FPGA-Companion can't check the SD card for ${bios.sdFile}; update it to get that check.`);
   }
 
+  if (board.hideOsd) await board.hideOsd().catch(() => {});
   say(`Uploading ${opts.fileName}…`);
   const reply = await board.upload(core.romDir, opts.fileName, opts.data);
   return { coreInstalled, notes, reply };

@@ -170,6 +170,20 @@ export async function romExistsOta(
   }
 }
 
+// POST /type {hide}: close FPGA-Companion's OSD so a following /rom-load can
+// insert the game (it saves but doesn't insert while the menu is open).
+export async function hideOsdOta(ip: string, port: number = OTA_PORT, timeoutMs = 3000): Promise<void> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    await fetch(`http://${ip}:${port}/type`, { method: "POST", body: "{hide}", signal: controller.signal });
+  } catch {
+    // older Companion without /type: nothing to do
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 // Browser-only poster (uses XMLHttpRequest for real upload.onprogress events
 // — fetch()'s ReadableStream request bodies don't expose upload progress in
 // any browser yet). Kept in this file behind a runtime guard rather than a

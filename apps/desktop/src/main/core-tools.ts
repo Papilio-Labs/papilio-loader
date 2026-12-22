@@ -28,6 +28,7 @@ import {
   pickCoreRelease,
   prepareCoreBitstream,
   romExistsOta,
+  hideOsdOta,
   LoadGameStopped,
   type CoreEntry,
   type GithubRelease,
@@ -190,6 +191,7 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
               lastWritten.set(ip, c.id);
             },
             romExists: (dir, name) => romExistsOta(ip, dir, name, http_port),
+            hideOsd: () => hideOsdOta(ip, http_port),
             // postRomLoad sizes its timeout to the board's ~23 KB/s SD writes.
             upload: (dir, name, bytes) => postRomLoad({ ip, port: http_port, name, data: bytes as Uint8Array<ArrayBuffer>, dir, insert: true, run: true }),
           },

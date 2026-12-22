@@ -24,6 +24,7 @@ import {
   matchRunningCore,
   prepareCoreBitstream,
   romExistsOta,
+  hideOsdOta,
   uploadRomOta,
   LoadGameStopped,
 } from "@papilio-loader/flasher-core";
@@ -236,6 +237,7 @@ export function initCoresPage(options = {}) {
         running = core;
       },
       romExists: (dir, name) => romExistsOta(ip(), dir, name),
+      hideOsd: () => hideOsdOta(ip()),
       upload: (dir, name, data) => uploadRomOta(poster, ip(), name, data, (done, total) =>
         setStatus(state, `Uploading ${name}… ${Math.round((done / total) * 100)}%`), OTA_PORT, { dir }),
     };
