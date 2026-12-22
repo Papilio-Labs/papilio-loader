@@ -1,0 +1,168 @@
+From 41461e23813838c9451418acee87e2b279c4c765 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 02:07:41 +0000
+Subject: [PATCH] rom-load: drop the 1 MB upload cap, refuse only when the SD
+ card is full
+
+Uploads stream to the SD card in ROM_LOAD_RECV_BUF chunks, so RAM never
+limited them. The 1 MB cap blocked SNES ROMs and larger disk images.
+Now an upload is refused only when it won't fit in the card's free
+space, counting a same-named file it replaces.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md             |  5 +++
+ src/esp32/net_recovery.c | 67 ++++++++++++++++++++++++++++++----------
+ 2 files changed, 55 insertions(+), 17 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8d65ebe..036ef49 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,11 @@ This fork adds ESP32-S3 support for the [Papilio Retrocade](https://papilioworks
+ (GW2A-18C FPGA + ESP32-S3) on top of Till Harbaum's upstream
+ [FPGA-Companion](https://github.com/harbaum/FPGA-Companion).
+ 
++## [Unreleased]
++
++### Changed
++- `/rom-load` no longer caps uploads at 1 MB. The body streams to the SD card, and an upload is refused only when it would not fit in the card's free space (counting a file of the same name that it replaces). SNES ROMs and larger disk images now upload.
++
+ ## [2.2.10] - 2026-12-21
+ 
+ ### Added
+diff --git a/src/esp32/net_recovery.c b/src/esp32/net_recovery.c
+index 06bc2aa..c200773 100644
+--- a/src/esp32/net_recovery.c
++++ b/src/esp32/net_recovery.c
+@@ -187,7 +187,11 @@ static esp_err_t handle_goto_loader(httpd_req_t *req)
+  *   curl -X POST "http://<device-ip>:3232/rom-load?name=a2600crt.bin&location=root" --data-binary @a2600crt.bin
+  * ========================================================================= */
+ 
+-#define ROM_LOAD_MAX_SIZE (1024 * 1024) /* 1 MB cap -- covers every cart/disk-style core */
++/* No fixed size cap: the body is streamed to the SD card in ROM_LOAD_RECV_BUF
++ * chunks, so RAM never limits it. An upload is refused only when it would not
++ * fit in the card's free space (plus the space of a file it replaces).
++ * content_len is a 32-bit size_t on the ESP32, so nothing over 4 GB can arrive.
++ * SNES, Mac and Amiga HDF images are bigger than the old 1 MB cap. */
+ #define ROM_LOAD_DRIVE    0             /* cartridge/ROM slot for A2600/NES/SNES */
+ 
+ /* C64Nano image slots, as numbered by the core (loader_sd_card.sv):
+@@ -334,6 +338,22 @@ static bool rom_load_name_is_safe(const char *name)
+     return true;
+ }
+ 
++/* Free bytes on the card, or UINT64_MAX if FatFs can't tell (then the upload
++ * is not refused up front; a full card still fails cleanly in f_write). Call
++ * with sdc_lock() held. */
++static uint64_t rom_load_free_bytes(void)
++{
++    FATFS  *fs   = NULL;
++    DWORD   nclst = 0;
++    if (f_getfree(CARD_MOUNTPOINT, &nclst, &fs) != FR_OK || !fs) return UINT64_MAX;
++#if FF_MAX_SS != FF_MIN_SS
++    uint64_t ss = fs->ssize;
++#else
++    uint64_t ss = FF_MAX_SS;
++#endif
++    return (uint64_t)nclst * fs->csize * ss;
++}
++
+ static esp_err_t handle_rom_load(httpd_req_t *req)
+ {
+     char query[192]       = {0};
+@@ -386,21 +406,34 @@ static esp_err_t handle_rom_load(httpd_req_t *req)
+         return ESP_FAIL;
+     }
+ 
+-    if (req->content_len > ROM_LOAD_MAX_SIZE) {
+-        ESP_LOGE(TAG, "ROM too large: %d bytes (max %d)", req->content_len, ROM_LOAD_MAX_SIZE);
+-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Data too large (max 1 MB)");
+-        return ESP_FAIL;
+-    }
+-
+     char path[sizeof(ROM_LOAD_DIR) + FF_LFN_BUF + 2];
+     snprintf(path, sizeof(path), "%s/%s", upload_dir, name);
+ 
+-    ESP_LOGI(TAG, "ROM load: %d bytes -> %s", req->content_len, path);
++    ESP_LOGI(TAG, "ROM load: %u bytes -> %s", (unsigned)req->content_len, path);
+ 
+     sdc_lock();
+     if (create_roms_dir)
+         f_mkdir(ROM_LOAD_DIR);  /* ignore error: FR_EXIST if it's already there */
+ 
++    /* Refuse up front if the file can't fit, counting the space of a file
++     * with the same name that FA_CREATE_ALWAYS is about to replace. */
++    uint64_t free_bytes = rom_load_free_bytes();
++    if (free_bytes != UINT64_MAX) {
++        FILINFO old_info;
++        if (f_stat(path, &old_info) == FR_OK && !(old_info.fattrib & AM_DIR))
++            free_bytes += old_info.fsize;
++        if ((uint64_t)req->content_len > free_bytes) {
++            sdc_unlock();
++            ESP_LOGE(TAG, "ROM does not fit: %u bytes, %llu free on SD card",
++                     (unsigned)req->content_len, (unsigned long long)free_bytes);
++            char msg[96];
++            snprintf(msg, sizeof(msg), "Not enough space on the SD card (%llu KB free)",
++                     (unsigned long long)(free_bytes / 1024));
++            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, msg);
++            return ESP_FAIL;
++        }
++    }
++
+     FIL fil;
+     if (f_open(&fil, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) {
+         sdc_unlock();
+@@ -416,23 +449,23 @@ static esp_err_t handle_rom_load(httpd_req_t *req)
+         return ESP_FAIL;
+     }
+ 
+-    int  remaining = req->content_len;
+-    int  written   = 0;
+-    bool recv_err  = false;
++    size_t remaining = req->content_len;
++    size_t written   = 0;
++    bool   recv_err  = false;
+ 
+     while (remaining > 0) {
+-        int to_recv = (remaining < ROM_LOAD_RECV_BUF) ? remaining : ROM_LOAD_RECV_BUF;
++        int to_recv = (remaining < ROM_LOAD_RECV_BUF) ? (int)remaining : ROM_LOAD_RECV_BUF;
+         int recv    = httpd_req_recv(req, buf, to_recv);
+         if (recv == HTTPD_SOCK_ERR_TIMEOUT) continue;
+         if (recv <= 0) {
+-            ESP_LOGE(TAG, "Receive error (%d) after %d bytes", recv, written);
++            ESP_LOGE(TAG, "Receive error (%d) after %u bytes", recv, (unsigned)written);
+             recv_err = true;
+             break;
+         }
+ 
+         UINT bw = 0;
+         if (f_write(&fil, buf, recv, &bw) != FR_OK || bw != (UINT)recv) {
+-            ESP_LOGE(TAG, "SD write error after %d bytes", written);
++            ESP_LOGE(TAG, "SD write error after %u bytes", (unsigned)written);
+             recv_err = true;
+             break;
+         }
+@@ -453,7 +486,7 @@ static esp_err_t handle_rom_load(httpd_req_t *req)
+ 
+     sdc_unlock();
+ 
+-    ESP_LOGI(TAG, "ROM write complete: %d bytes -> %s", written, path);
++    ESP_LOGI(TAG, "ROM write complete: %u bytes -> %s", (unsigned)written, path);
+ 
+     rom_kind_t kind  = rom_load_kind(name);
+     int        drive = rom_load_drive(kind);
+@@ -497,8 +530,8 @@ static esp_err_t handle_rom_load(httpd_req_t *req)
+                           "Mount failed (core not ready?); file saved.";
+     char resp[sizeof(path) + 128];
+     snprintf(resp, sizeof(resp),
+-             "ROM upload successful! %d bytes -> %s\r\n%s\r\n",
+-             written, path, status_msg);
++             "ROM upload successful! %u bytes -> %s\r\n%s\r\n",
++             (unsigned)written, path, status_msg);
+     httpd_resp_set_type(req, "text/plain");
+     httpd_resp_sendstr(req, resp);
+ 
+-- 
+2.43.0
+
