@@ -74,6 +74,7 @@
       "bios": [
         { "slot": "mac", "store": "flash", "required": true, "free": false, "note": "Mac Plus ROM (plusrom.bin)." }
       ],
+      "swapNote": "The Mac Plus has one internal floppy: if it was already past startup, choose Reset in the OSD so it boots the new disk.",
       "license": "GPL-3.0",
       "preinstall": true
     },

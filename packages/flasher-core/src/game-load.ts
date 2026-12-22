@@ -116,6 +116,8 @@ export interface LoadGameOptions {
   /** Asked before a core is replaced. Resolve false to stop. */
   confirmCoreSwitch(from: CoreCheck, to: CoreEntry): Promise<boolean>;
   onStatus?: (text: string) => void;
+  /** Wait before the one retry of an upload that failed right after a core switch. Default 5000 ms. */
+  retryDelayMs?: number;
 }
 
 export interface LoadGameResult {
@@ -166,6 +168,19 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
   if (board.hideOsd) await board.hideOsd().catch(() => {});
   const storedName = sdSafeFileName(opts.fileName);
   say(`Uploading ${opts.fileName}…`);
-  const reply = await board.upload(core.romDir, storedName, opts.data);
+  let reply: string;
+  try {
+    reply = await board.upload(core.romDir, storedName, opts.data);
+  } catch (err) {
+    // Right after a core switch Companion can still be busy mounting the SD
+    // card and drop the first upload ("fetch failed" on the bench). Wait,
+    // close the OSD again and send it once more; a second failure is real.
+    if (!coreInstalled) throw err;
+    say("The board was still starting the new core, so I'm sending the game again…");
+    await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 5000));
+    if (board.hideOsd) await board.hideOsd().catch(() => {});
+    reply = await board.upload(core.romDir, storedName, opts.data);
+  }
+  if (!coreInstalled && core.swapNote) notes.unshift(core.swapNote);
   return { coreInstalled, notes, reply, storedName };
 }

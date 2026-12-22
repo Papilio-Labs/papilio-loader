@@ -95,6 +95,38 @@ describe("loadGame", () => {
   });
 });
 
+describe("loadGame retry after a core switch", () => {
+  it("sends the game again once when the first upload right after a switch fails", async () => {
+    const board = fakeBoard(status('PAPILIO_CORE id=0x02 name="C64Nano"'));
+    board.upload.mockRejectedValueOnce(new Error("fetch failed"));
+    const res = await loadGame({ core: snes, fileName: "zelda.sfc", data: game, board, confirmCoreSwitch: async () => true, retryDelayMs: 0 });
+    expect(board.upload).toHaveBeenCalledTimes(2);
+    expect(res.coreInstalled).toBe(true);
+  });
+
+  it("gives up after the second failure", async () => {
+    const board = fakeBoard(status('PAPILIO_CORE id=0x02 name="C64Nano"'));
+    board.upload.mockRejectedValue(new Error("fetch failed"));
+    await expect(loadGame({ core: snes, fileName: "zelda.sfc", data: game, board, confirmCoreSwitch: async () => true, retryDelayMs: 0 })).rejects.toThrow("fetch failed");
+    expect(board.upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't retry when the core was already running", async () => {
+    const board = fakeBoard(status('PAPILIO_CORE id=0x00 name="SNES" version="1.0"'));
+    board.upload.mockRejectedValue(new Error("fetch failed"));
+    await expect(loadGame({ core: snes, fileName: "zelda.sfc", data: game, board, confirmCoreSwitch: async () => true, retryDelayMs: 0 })).rejects.toThrow();
+    expect(board.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reminds Mac owners to reset when the disk goes into a Mac that was already running", async () => {
+    const mac = findCore("macplus")!;
+    const board = fakeBoard(status(`PAPILIO_CORE id=0x${mac.companion.coreId.toString(16).padStart(2, "0")} name="${mac.companion.xmlName}"`));
+    const r = await loadGame({ core: mac, fileName: "System 6.dsk", data: game, board, confirmCoreSwitch: async () => true });
+    expect(r.coreInstalled).toBe(false);
+    expect(r.notes.join(" ")).toContain("Reset in the OSD");
+  });
+});
+
 describe("prepareCoreBitstream", () => {
   const bin = new Uint8Array(1024).fill(0x11);
   bin.fill(0xff, 0, 22); bin[22] = 0xa5; bin[23] = 0xc3;

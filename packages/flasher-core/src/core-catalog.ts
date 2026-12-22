@@ -44,6 +44,8 @@ export interface CoreEntry {
   romDir: string;
   games: GameType[];
   bios: BiosNeed[];
+  /** Shown after a game is loaded into a core that was already running, e.g. a reset the core needs to see a new disk. */
+  swapNote?: string;
   license: string;
   /** May go on boards that are sold. False means download only. */
   preinstall: boolean;
