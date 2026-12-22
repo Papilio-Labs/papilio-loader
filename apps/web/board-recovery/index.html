@@ -219,6 +219,13 @@
       </div>
       <p class="flash-status" id="status-sysrom-scan"></p>
       <div id="sysrom-plan"></div>
+      <div class="flash-row">
+        <button id="btn-sysrom-check" class="btn btn-outline">Check what's on the board</button>
+        <span class="flash-hint">Reads every BIOS slot back from the board's flash and shows what is installed, missing or wrong. Nothing is written. The running core stops while it reads, then the board restarts. Checking the Atari ST slots needs Papilio ESP Bootloader v0.1.5 or newer.</span>
+      </div>
+      <div class="progress" id="progress-sysrom-check" hidden><div class="progress-bar" style="width:0%"></div></div>
+      <p class="flash-status" id="status-sysrom-check"></p>
+      <div id="sysrom-check-result" class="sysrom-check"></div>
       <details class="flash-advanced" id="sysrom-want-details">
         <summary>Which files do I need?</summary>
         <div id="sysrom-want" class="sysrom-want"></div>

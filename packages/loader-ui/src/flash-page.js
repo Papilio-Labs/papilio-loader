@@ -32,6 +32,10 @@ import {
   checkSystemRom,
   loaderCanWrite,
   writeFlashOta,
+  readFlashOta,
+  checkFlashSlots,
+  writesAlreadyInFlash,
+  missingSlots,
 } from "@papilio-loader/flasher-core";
 import { makeLogger, setStatus } from "./dom.js";
 
@@ -1094,6 +1098,7 @@ export function initFlashPage(doc = document) {
   const planEl = doc.getElementById("sysrom-plan");
   const scanStatusEl = doc.getElementById("status-sysrom-scan");
   let folderPlan = null;
+  let lastFlashCheck = null; // result of "Check what's on the board"
   const planChecks = new Map(); // slot id -> checkbox
 
   const wantEl = doc.getElementById("sysrom-want");
@@ -1164,13 +1169,15 @@ export function initFlashPage(doc = document) {
       const cb = doc.createElement("input");
       cb.type = "checkbox";
       const writable = loaderCanWrite(a.slot.addr);
-      cb.checked = a.identity.confidence !== "guess" && writable;
+      const onBoard = !!lastFlashCheck && writesAlreadyInFlash(a.check.writes, lastFlashCheck);
+      cb.checked = a.identity.confidence !== "guess" && writable && !onBoard;
       cb.addEventListener("change", updateFolderInstallEnabled);
       tdCheck.appendChild(cb);
       planChecks.set(a.slot.id, cb);
       const notes = [a.identity.label];
       if (a.identity.confidence !== "certain") notes.push(a.identity.confidence === "likely" ? "likely match" : "guess: check the name");
       if (a.identity.note) notes.push(a.identity.note);
+      if (onBoard) notes.push("already on the board");
       if (a.alsoFound.length) notes.push(`also found: ${a.alsoFound.join(", ")}`);
       if (!writable) notes.push("needs a newer Papilio ESP Bootloader (it refuses writes below 0x200000)");
       for (const text of [a.slot.label, a.file.path, notes.join(" \u2014 ")]) {
@@ -1205,6 +1212,7 @@ export function initFlashPage(doc = document) {
       planEl.appendChild(progress);
       updateFolderInstallEnabled();
     }
+    renderFlashCheck();
   }
 
   function selectedAssignments() {
@@ -1286,6 +1294,117 @@ export function initFlashPage(doc = document) {
     }
   }
 
+
+  // ---- Check what's on the board: read every BIOS slot back from flash and say what's missing ----
+  // Read-only. The board is switched to the resident loader (the running core stops), the slots
+  // are read with /fpga-flash-read with the SPI bridge loaded once, then one last tiny read
+  // cold-boots the FPGA and FPGA-Companion is brought back, as after an install.
+  const checkBtn = doc.getElementById("btn-sysrom-check");
+  const checkStatusEl = doc.getElementById("status-sysrom-check");
+  const checkResultEl = doc.getElementById("sysrom-check-result");
+  const checkProgress = doc.getElementById("progress-sysrom-check");
+
+  const STATUS_WORDS = {
+    installed: "Installed",
+    empty: "Missing",
+    wrong: "Wrong ROM",
+    damaged: "Damaged",
+    present: "Something installed",
+    unreadable: "Can't check",
+  };
+
+  function renderFlashCheck() {
+    if (!checkResultEl || !lastFlashCheck) return;
+    checkResultEl.textContent = "";
+    const assignments = new Map((folderPlan?.assignments ?? []).map((a) => [a.slot.id, a]));
+    let group = null;
+    let table = null;
+    for (const state of lastFlashCheck.slots) {
+      if (state.slot.group !== group) {
+        group = state.slot.group;
+        const heading = doc.createElement("h4");
+        heading.className = "sysrom-group";
+        heading.textContent = group;
+        checkResultEl.appendChild(heading);
+        table = doc.createElement("table");
+        table.className = "flash-table";
+        checkResultEl.appendChild(table);
+      }
+      let { status, detail } = state;
+      const a = assignments.get(state.slot.id);
+      if (a && (status === "installed" || status === "present")) {
+        if (writesAlreadyInFlash(a.check.writes, lastFlashCheck)) {
+          detail = status === "present" ? `Same as ${a.file.path}` : `${state.detail}, same as ${a.file.path}`;
+          status = "installed";
+        } else {
+          detail = `${status === "present" ? "Something installed" : state.detail}, different from ${a.file.path}`;
+        }
+      }
+      const tr = doc.createElement("tr");
+      const word = STATUS_WORDS[status] ?? status;
+      const cells = [state.slot.label, word, detail];
+      cells.forEach((text, i) => {
+        const td = doc.createElement("td");
+        td.textContent = text;
+        if (i === 1) td.className = status === "installed" ? "sysrom-check-ok" : status === "unreadable" || status === "present" ? "sysrom-check-unknown" : "sysrom-check-missing";
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    }
+  }
+
+  async function runFlashCheck() {
+    if (!deviceIp) {
+      setStatus(checkStatusEl, "Needs the board's WiFi IP (Step 1 or Advanced tools).", "error");
+      return;
+    }
+    if (checkBtn) checkBtn.disabled = true;
+    if (checkProgress) checkProgress.hidden = false;
+    let ip = null;
+    let bridgeUsed = false;
+    try {
+      ip = await enterLoader(checkStatusEl, "ota");
+      setStatus(checkStatusEl, "Reading the BIOS slots from the board's flash\u2026");
+      const started = Date.now();
+      const check = await checkFlashSlots((addr, len, { bridgeCurrent }) => {
+        bridgeUsed = true;
+        log(`Reading flash 0x${addr.toString(16).toUpperCase()} +${len / 1024} KB`);
+        return readFlashOta(ip, addr, len, { bridgeCurrent, reset: false });
+      }, undefined, (done, total) => {
+        const bar = checkProgress?.querySelector(".progress-bar");
+        if (bar && total) bar.style.width = `${Math.round((100 * done) / total)}%`;
+      });
+      log(`Flash check: read in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
+      lastFlashCheck = check;
+      if (folderPlan) showFolderPlan(folderPlan); else renderFlashCheck();
+      const filled = check.slots.filter((s) => s.status === "installed").length;
+      const missing = missingSlots(check);
+      const unknown = check.slots.filter((s) => s.status === "unreadable" || s.status === "present").length;
+      const parts = [`${filled} of ${check.slots.length} BIOS slots have the right ROM.`];
+      if (missing.length) parts.push(`Missing or wrong: ${missing.map((s) => s.slot.label).join(", ")}.`);
+      if (unknown) parts.push(`${unknown} could not be confirmed (see the table).`);
+      setStatus(checkStatusEl, parts.join(" "), missing.length ? undefined : "ok");
+    } catch (err) {
+      log(`Flash check failed: ${err.message}`);
+      setStatus(checkStatusEl, `Could not check the board: ${err.message}`, "error");
+    } finally {
+      if (ip && bridgeUsed) {
+        // The reads left the SPI bridge in the FPGA (reset=0); this last one cold-boots the core from flash.
+        try { await readFlashOta(ip, 0x200000, 1, { bridgeCurrent: true }); }
+        catch (err) { log(`FPGA restart after the flash check: ${err.message}`); }
+      }
+      if (ip) {
+        const kept = checkStatusEl?.textContent ?? "";
+        if (!(await returnToCompanion(ip))) {
+          setStatus(checkStatusEl, `${kept} The board did not come back to FPGA-Companion; press RESET on the board.`.trim(), "error");
+        }
+      }
+      if (checkProgress) checkProgress.hidden = true;
+      if (checkBtn) checkBtn.disabled = false;
+    }
+  }
+
+  checkBtn?.addEventListener("click", runFlashCheck);
 
   els.btnFlashA2600?.addEventListener("click", flashBundledA2600);
   els.btnLoadRom?.addEventListener("click", loadBundledRom);

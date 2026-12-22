@@ -10147,6 +10147,9 @@ var SYSTEM_ROM_SLOTS = [
     want: "JiffyDOS 1541 ROM, 16 KB. Optional."
   }
 ];
+function findSlot(id) {
+  return SYSTEM_ROM_SLOTS.find((s) => s.id === id);
+}
 function kickstartChecksumOk(data) {
   if (data.length % 4)
     return false;
@@ -10334,6 +10337,178 @@ function planRomFolder(files) {
     assignments.push({ slot, file: hit.file, identity: hit.identity, check, alsoFound: hit.others });
   }
   return { assignments, notUsed, missing };
+}
+
+// ../../packages/flasher-core/dist/flash-check.js
+var FlashReadError = class extends Error {
+  status;
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+    this.name = "FlashReadError";
+  }
+};
+async function readFlashOta(ip, addr, len, options = {}) {
+  const params = [`addr=0x${addr.toString(16)}`, `len=0x${len.toString(16)}`];
+  if (options.bridgeCurrent)
+    params.push("bridge=current");
+  if (options.reset === false)
+    params.push("reset=0");
+  const url = `http://${ip}:${options.port ?? OTA_PORT}/fpga-flash-read?${params.join("&")}`;
+  const doFetch = options.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12e4);
+  try {
+    const res = await doFetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      let body = "";
+      try {
+        body = (await res.text()).trim();
+      } catch {
+      }
+      throw new FlashReadError(`HTTP ${res.status}: ${body || res.statusText}`, res.status);
+    }
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.length !== len)
+      throw new FlashReadError(`Short read at 0x${addr.toString(16)}: got ${data.length} of ${len} bytes.`, 0);
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+function slotSpan(slot) {
+  let end = slot.addr + Math.max(...slot.sizes);
+  for (const [size, addrs] of Object.entries(slot.copies ?? {})) {
+    for (const a of addrs)
+      end = Math.max(end, a + Number(size));
+  }
+  return end - slot.addr;
+}
+function flashRegions(slots = SYSTEM_ROM_SLOTS, maxGap = 65536) {
+  const sorted = [...slots].sort((a, b) => a.addr - b.addr);
+  const regions = [];
+  for (const slot of sorted) {
+    const end = slot.addr + slotSpan(slot);
+    const last = regions[regions.length - 1];
+    if (last && slot.addr <= last.addr + last.len + maxGap) {
+      last.len = Math.max(last.len, end - last.addr);
+      last.slots.push(slot);
+    } else {
+      regions.push({ addr: slot.addr, len: end - slot.addr, slots: [slot] });
+    }
+  }
+  return regions;
+}
+function allErased(data) {
+  for (let i = 0; i < data.length; i++)
+    if (data[i] !== 255)
+      return false;
+  return true;
+}
+function sameBytes(a, b) {
+  if (a.length !== b.length)
+    return false;
+  for (let i = 0; i < a.length; i++)
+    if (a[i] !== b[i])
+      return false;
+  return true;
+}
+function classifySlot(slot, span) {
+  const first = span.subarray(0, Math.min(...slot.sizes));
+  if (allErased(span))
+    return { slot, status: "empty", detail: "Empty" };
+  if (allErased(first))
+    return { slot, status: "damaged", detail: "The start of the slot is blank but later bytes are not: not a usable ROM." };
+  let other = null;
+  for (const size of [...slot.sizes].sort((a, b) => b - a)) {
+    if (size > span.length)
+      continue;
+    const data = span.subarray(0, size);
+    const id = identifyRom("", data);
+    if (!id)
+      continue;
+    if (id.slotIds.includes(slot.id)) {
+      const missingCopy = (slot.copies?.[size] ?? []).find((a) => {
+        const off = a - slot.addr;
+        return off + size > span.length || !sameBytes(span.subarray(off, off + size), data);
+      });
+      if (missingCopy !== void 0) {
+        return { slot, status: "damaged", detail: `${id.label}, but the second copy at 0x${missingCopy.toString(16).toUpperCase()} doesn't match.` };
+      }
+      return { slot, status: "installed", detail: id.label };
+    }
+    if (!other) {
+      const where = id.slotIds.map((s) => findSlot(s)?.label).filter(Boolean);
+      other = where.length ? `${id.label}, which belongs in the ${where.join(" or ")} slot` : `${id.label} (${id.note ?? "no slot for it"})`;
+    }
+  }
+  if (other)
+    return { slot, status: "wrong", detail: other };
+  if (slot.check === "none" && !/^tos-/.test(slot.id)) {
+    return { slot, status: "present", detail: "Something is installed. These ROMs have no header to read; choose your BIOS folder to compare." };
+  }
+  return { slot, status: "damaged", detail: "Not empty, but not a ROM for this slot (damaged, half-written or other data)." };
+}
+async function checkFlashSlots(read, slots = SYSTEM_ROM_SLOTS, onProgress) {
+  const chunks = [];
+  const refused = /* @__PURE__ */ new Map();
+  let bridgeLoaded = false;
+  const regions = flashRegions(slots);
+  const total = regions.reduce((n, r) => n + r.len, 0);
+  let done = 0;
+  const attempt = async (addr, len) => {
+    try {
+      return await read(addr, len, { bridgeCurrent: bridgeLoaded });
+    } catch (err2) {
+      if (err2 instanceof FlashReadError && err2.status === 400)
+        throw err2;
+      return await read(addr, len, { bridgeCurrent: bridgeLoaded });
+    }
+  };
+  for (const region of regions) {
+    try {
+      chunks.push({ addr: region.addr, data: await attempt(region.addr, region.len) });
+      bridgeLoaded = true;
+    } catch (err2) {
+      if (!(err2 instanceof FlashReadError && err2.status === 400))
+        throw err2;
+      for (const slot of region.slots) {
+        try {
+          chunks.push({ addr: slot.addr, data: await attempt(slot.addr, slotSpan(slot)) });
+          bridgeLoaded = true;
+        } catch (e) {
+          if (!(e instanceof FlashReadError && e.status === 400))
+            throw e;
+          refused.set(slot.id, e.message);
+        }
+      }
+    }
+    done += region.len;
+    onProgress?.(done, total);
+  }
+  const bytesAt = (addr, len) => {
+    const c = chunks.find((k) => addr >= k.addr && addr + len <= k.addr + k.data.length);
+    return c ? c.data.subarray(addr - c.addr, addr - c.addr + len) : null;
+  };
+  const states = [...slots].map((slot) => {
+    const span = bytesAt(slot.addr, slotSpan(slot));
+    if (!span) {
+      const why = refused.get(slot.id) ?? "";
+      const old = slot.addr < 2097152 ? " This address needs Papilio ESP Bootloader v0.1.5 or newer." : "";
+      return { slot, status: "unreadable", detail: `The board refused to read this slot.${old}${why ? ` (${why})` : ""}` };
+    }
+    return classifySlot(slot, span);
+  });
+  return { slots: states, bytesAt };
+}
+function writesAlreadyInFlash(writes, check) {
+  return writes.length > 0 && writes.every((w) => {
+    const got = check.bytesAt(w.addr, w.data.length);
+    return !!got && sameBytes(got, w.data);
+  });
+}
+function missingSlots(check) {
+  return check.slots.filter((s) => s.status === "empty" || s.status === "wrong" || s.status === "damaged");
 }
 
 // ../../packages/loader-ui/src/dom.js
@@ -11263,6 +11438,7 @@ function initFlashPage(doc = document) {
   const planEl = doc.getElementById("sysrom-plan");
   const scanStatusEl = doc.getElementById("status-sysrom-scan");
   let folderPlan = null;
+  let lastFlashCheck = null;
   const planChecks = /* @__PURE__ */ new Map();
   const wantEl = doc.getElementById("sysrom-want");
   if (wantEl) {
@@ -11326,13 +11502,15 @@ function initFlashPage(doc = document) {
       const cb = doc.createElement("input");
       cb.type = "checkbox";
       const writable = loaderCanWrite(a.slot.addr);
-      cb.checked = a.identity.confidence !== "guess" && writable;
+      const onBoard = !!lastFlashCheck && writesAlreadyInFlash(a.check.writes, lastFlashCheck);
+      cb.checked = a.identity.confidence !== "guess" && writable && !onBoard;
       cb.addEventListener("change", updateFolderInstallEnabled);
       tdCheck.appendChild(cb);
       planChecks.set(a.slot.id, cb);
       const notes = [a.identity.label];
       if (a.identity.confidence !== "certain") notes.push(a.identity.confidence === "likely" ? "likely match" : "guess: check the name");
       if (a.identity.note) notes.push(a.identity.note);
+      if (onBoard) notes.push("already on the board");
       if (a.alsoFound.length) notes.push(`also found: ${a.alsoFound.join(", ")}`);
       if (!writable) notes.push("needs a newer Papilio ESP Bootloader (it refuses writes below 0x200000)");
       for (const text of [a.slot.label, a.file.path, notes.join(" \u2014 ")]) {
@@ -11367,6 +11545,7 @@ function initFlashPage(doc = document) {
       planEl.appendChild(progress);
       updateFolderInstallEnabled();
     }
+    renderFlashCheck();
   }
   function selectedAssignments() {
     if (!folderPlan) return [];
@@ -11447,6 +11626,111 @@ ${names}`)) return;
       updateFolderInstallEnabled();
     }
   }
+  const checkBtn = doc.getElementById("btn-sysrom-check");
+  const checkStatusEl = doc.getElementById("status-sysrom-check");
+  const checkResultEl = doc.getElementById("sysrom-check-result");
+  const checkProgress = doc.getElementById("progress-sysrom-check");
+  const STATUS_WORDS = {
+    installed: "Installed",
+    empty: "Missing",
+    wrong: "Wrong ROM",
+    damaged: "Damaged",
+    present: "Something installed",
+    unreadable: "Can't check"
+  };
+  function renderFlashCheck() {
+    if (!checkResultEl || !lastFlashCheck) return;
+    checkResultEl.textContent = "";
+    const assignments = new Map((folderPlan?.assignments ?? []).map((a) => [a.slot.id, a]));
+    let group = null;
+    let table = null;
+    for (const state of lastFlashCheck.slots) {
+      if (state.slot.group !== group) {
+        group = state.slot.group;
+        const heading = doc.createElement("h4");
+        heading.className = "sysrom-group";
+        heading.textContent = group;
+        checkResultEl.appendChild(heading);
+        table = doc.createElement("table");
+        table.className = "flash-table";
+        checkResultEl.appendChild(table);
+      }
+      let { status, detail } = state;
+      const a = assignments.get(state.slot.id);
+      if (a && (status === "installed" || status === "present")) {
+        if (writesAlreadyInFlash(a.check.writes, lastFlashCheck)) {
+          detail = status === "present" ? `Same as ${a.file.path}` : `${state.detail}, same as ${a.file.path}`;
+          status = "installed";
+        } else {
+          detail = `${status === "present" ? "Something installed" : state.detail}, different from ${a.file.path}`;
+        }
+      }
+      const tr = doc.createElement("tr");
+      const word = STATUS_WORDS[status] ?? status;
+      const cells = [state.slot.label, word, detail];
+      cells.forEach((text, i) => {
+        const td = doc.createElement("td");
+        td.textContent = text;
+        if (i === 1) td.className = status === "installed" ? "sysrom-check-ok" : status === "unreadable" || status === "present" ? "sysrom-check-unknown" : "sysrom-check-missing";
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    }
+  }
+  async function runFlashCheck() {
+    if (!deviceIp) {
+      setStatus(checkStatusEl, "Needs the board's WiFi IP (Step 1 or Advanced tools).", "error");
+      return;
+    }
+    if (checkBtn) checkBtn.disabled = true;
+    if (checkProgress) checkProgress.hidden = false;
+    let ip = null;
+    let bridgeUsed = false;
+    try {
+      ip = await enterLoader(checkStatusEl, "ota");
+      setStatus(checkStatusEl, "Reading the BIOS slots from the board's flash\u2026");
+      const started = Date.now();
+      const check = await checkFlashSlots((addr, len, { bridgeCurrent }) => {
+        bridgeUsed = true;
+        log(`Reading flash 0x${addr.toString(16).toUpperCase()} +${len / 1024} KB`);
+        return readFlashOta(ip, addr, len, { bridgeCurrent, reset: false });
+      }, void 0, (done, total) => {
+        const bar = checkProgress?.querySelector(".progress-bar");
+        if (bar && total) bar.style.width = `${Math.round(100 * done / total)}%`;
+      });
+      log(`Flash check: read in ${((Date.now() - started) / 1e3).toFixed(1)} s.`);
+      lastFlashCheck = check;
+      if (folderPlan) showFolderPlan(folderPlan);
+      else renderFlashCheck();
+      const filled = check.slots.filter((s) => s.status === "installed").length;
+      const missing = missingSlots(check);
+      const unknown = check.slots.filter((s) => s.status === "unreadable" || s.status === "present").length;
+      const parts = [`${filled} of ${check.slots.length} BIOS slots have the right ROM.`];
+      if (missing.length) parts.push(`Missing or wrong: ${missing.map((s) => s.slot.label).join(", ")}.`);
+      if (unknown) parts.push(`${unknown} could not be confirmed (see the table).`);
+      setStatus(checkStatusEl, parts.join(" "), missing.length ? void 0 : "ok");
+    } catch (err2) {
+      log(`Flash check failed: ${err2.message}`);
+      setStatus(checkStatusEl, `Could not check the board: ${err2.message}`, "error");
+    } finally {
+      if (ip && bridgeUsed) {
+        try {
+          await readFlashOta(ip, 2097152, 1, { bridgeCurrent: true });
+        } catch (err2) {
+          log(`FPGA restart after the flash check: ${err2.message}`);
+        }
+      }
+      if (ip) {
+        const kept = checkStatusEl?.textContent ?? "";
+        if (!await returnToCompanion(ip)) {
+          setStatus(checkStatusEl, `${kept} The board did not come back to FPGA-Companion; press RESET on the board.`.trim(), "error");
+        }
+      }
+      if (checkProgress) checkProgress.hidden = true;
+      if (checkBtn) checkBtn.disabled = false;
+    }
+  }
+  checkBtn?.addEventListener("click", runFlashCheck);
   els.btnFlashA2600?.addEventListener("click", flashBundledA2600);
   els.btnLoadRom?.addEventListener("click", loadBundledRom);
 }

@@ -126,6 +126,13 @@
   color: var(--text-muted);
 }
 
+.sysrom-check .flash-table td:first-child { width: 30%; color: var(--text); }
+.sysrom-check .flash-table td:nth-child(2) { width: 18%; font-weight: 600; white-space: nowrap; }
+.sysrom-check .flash-table td:last-child { color: var(--text-muted); }
+.sysrom-check-ok { color: var(--accent); }
+.sysrom-check-missing { color: #ff6b6b; }
+.sysrom-check-unknown { color: var(--text-muted); }
+
 .flash-step-header {
   display: flex;
   align-items: center;
