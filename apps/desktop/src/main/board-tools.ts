@@ -181,10 +181,11 @@ async function sendKeysAndObserve(
 
 // Companion's /rom-load streams the body to the SD card; there is no size
 // cap beyond the card's free space (FPGA-Companion builds before the cap was
-// removed refuse anything over 1 MB). Allow a slow WiFi link: a minute plus
-// about 1 s per 50 KB.
+// removed refuse anything over 1 MB). The board writes to the SD card at
+// about 23 KB/s (measured Dec 22 2026 with a 4 MB SNES ROM), so allow a
+// minute plus 1 s per 10 KB.
 export function romUploadTimeoutMs(bytes: number): number {
-  return 60000 + Math.ceil(bytes / 50000) * 1000;
+  return 60000 + Math.ceil(bytes / 10000) * 1000;
 }
 
 // The firmware wants a bare file name with an extension and no '/', '\\' or '..'.
@@ -202,6 +203,8 @@ export interface RomUploadArgs {
   name: string;
   data: Uint8Array<ArrayBuffer>;
   location?: "roms" | "root";
+  /** A core's own folder under /roms (Companion builds with "rom-dir"). */
+  dir?: string;
   insert: boolean;
   run: boolean;
 }
@@ -209,6 +212,7 @@ export interface RomUploadArgs {
 export async function postRomLoad(args: RomUploadArgs): Promise<string> {
   const query = new URLSearchParams({ name: args.name });
   if (args.location) query.set("location", args.location);
+  if (args.dir) query.set("dir", args.dir);
   if (!args.insert) query.set("insert", "0");
   if (!args.run) query.set("run", "0");
   const url = `http://${args.ip}:${args.port}/rom-load?${query.toString()}`;

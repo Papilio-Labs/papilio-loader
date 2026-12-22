@@ -11,6 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { postRomLoad } from "./board-tools.js";
 import {
   CORE_CATALOG,
   OTA_PORT,
@@ -27,7 +28,6 @@ import {
   pickCoreRelease,
   prepareCoreBitstream,
   romExistsOta,
-  uploadRomOta,
   LoadGameStopped,
   type CoreEntry,
   type GithubRelease,
@@ -190,7 +190,8 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
               lastWritten.set(ip, c.id);
             },
             romExists: (dir, name) => romExistsOta(ip, dir, name, http_port),
-            upload: (dir, name, bytes) => uploadRomOta(deps.poster, ip, name, bytes as Uint8Array<ArrayBuffer>, () => {}, http_port, { dir }),
+            // postRomLoad sizes its timeout to the board's ~23 KB/s SD writes.
+            upload: (dir, name, bytes) => postRomLoad({ ip, port: http_port, name, data: bytes as Uint8Array<ArrayBuffer>, dir, insert: true, run: true }),
           },
         }).catch((error) => {
           if (error instanceof LoadGameStopped && error.reason === "cancelled" && blocked) return null;
