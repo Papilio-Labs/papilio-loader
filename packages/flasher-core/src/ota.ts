@@ -5,6 +5,8 @@
 // file stays DOM-free: the web build supplies an XHR-based poster (for real
 // upload-progress events), the desktop build can use a Node fetch/http
 // poster with no CORS constraints at all.
+import { sdSafeFileName } from "./rom-name.js";
+
 export type OtaProgressCallback = (loaded: number, total: number) => void;
 
 export interface OtaPoster {
@@ -142,7 +144,8 @@ export async function uploadRomOta(
   const location = options.location ? `&location=${encodeURIComponent(options.location)}` : "";
   const dir = options.dir ? `&dir=${encodeURIComponent(options.dir)}` : "";
   const insert = options.insert === false ? "&insert=0" : "";
-  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}${dir}${insert}`;
+  // The name is made URL-safe first: Companion stores ?name= without decoding it.
+  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(sdSafeFileName(fileName))}${location}${dir}${insert}`;
   return poster.post(url, body, onProgress);
 }
 

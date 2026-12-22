@@ -204,7 +204,7 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
           return text({ success: false, changed: false, needs_core_switch: true, running: blocked, core: target.id,
             note: `${target.name} isn't running (${blocked} is). Call again with allow_core_switch=true once the user agrees to replace it.` });
         }
-        return text({ success: true, core: target.name, core_installed: result.coreInstalled, file: fileName, bytes: data.length, notes: result.notes, steps, board_reply: result.reply.trim() });
+        return text({ success: true, core: target.name, core_installed: result.coreInstalled, file: fileName, saved_as: `/roms/${target.romDir}/${result.storedName}`, bytes: data.length, notes: result.notes, steps, board_reply: result.reply.trim() });
       } catch (error) {
         return fail(error instanceof Error ? error.message : String(error), { ip, file_path });
       }

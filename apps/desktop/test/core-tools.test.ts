@@ -85,6 +85,15 @@ describe("core MCP tools", () => {
     expect(board.uploads[0]).toBe("/rom-load?name=Workbench.adf&dir=amiga");
   });
 
+  it("uploads names that FPGA-Companion stores as sent (no %28 or +)", async () => {
+    const board = await fakeCompanion('PAPILIO_CORE id=0x04 name="NanoMig"');
+    const client = await connect();
+    const file = await gameFile("Lemmings (1991).adf", new Uint8Array(901120));
+    const r = parse(await client.callTool({ name: "load_game", arguments: { ip: "127.0.0.1", http_port: board.port, file_path: file } }));
+    expect(r.saved_as).toBe("/roms/amiga/Lemmings_(1991).adf");
+    expect(board.uploads[0]).toBe("/rom-load?name=Lemmings_(1991).adf&dir=amiga");
+  });
+
   it("leaves the board alone when another core runs and no switch was allowed", async () => {
     const board = await fakeCompanion('PAPILIO_CORE id=0x02 name="C64Nano"');
     const client = await connect();

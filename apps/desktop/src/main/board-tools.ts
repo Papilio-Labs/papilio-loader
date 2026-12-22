@@ -17,6 +17,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { sdSafeFileName } from "@papilio-loader/flasher-core";
 import type { WifiLogEntry, WifiLogManager, WifiLogStatus } from "./wifi-log.js";
 
 const DEFAULT_HTTP_PORT = 3232;
@@ -210,12 +211,16 @@ export interface RomUploadArgs {
 }
 
 export async function postRomLoad(args: RomUploadArgs): Promise<string> {
-  const query = new URLSearchParams({ name: args.name });
-  if (args.location) query.set("location", args.location);
-  if (args.dir) query.set("dir", args.dir);
-  if (!args.insert) query.set("insert", "0");
-  if (!args.run) query.set("run", "0");
-  const url = `http://${args.ip}:${args.port}/rom-load?${query.toString()}`;
+  // FPGA-Companion stores ?name= without URL-decoding it, so send a name that
+  // needs no encoding (URLSearchParams would turn "(" into "%28" and " " into
+  // "+", and those ended up in the file name on the SD card).
+  const params: Array<[string, string]> = [["name", sdSafeFileName(args.name)]];
+  if (args.location) params.push(["location", args.location]);
+  if (args.dir) params.push(["dir", args.dir]);
+  if (!args.insert) params.push(["insert", "0"]);
+  if (!args.run) params.push(["run", "0"]);
+  const query = params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  const url = `http://${args.ip}:${args.port}/rom-load?${query}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), romUploadTimeoutMs(args.data.byteLength));
   try {
@@ -418,6 +423,7 @@ export function registerBoardTools(server: McpServer, wifiLog: WifiLogManager): 
         return text({
           success: true,
           file: fileName,
+          saved_as: sdSafeFileName(fileName),
           bytes: data.byteLength,
           seconds: Math.round(elapsedMs / 100) / 10,
           board_reply: reply,

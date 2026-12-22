@@ -2432,6 +2432,19 @@ async function flashFpgaOverSerial(port, reader, target, data, onProgress) {
   }
 }
 
+// ../../packages/flasher-core/dist/rom-name.js
+var UNSAFE = /[^A-Za-z0-9._\-()!'~]+/g;
+function sdSafeFileName(name) {
+  const base = (name.split(/[\\/]/).pop() ?? name).normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot + 1) : "";
+  const clean = (s) => s.replace(UNSAFE, "_").replace(/_+/g, "_").replace(/^[_.]+|[_.]+$/g, "");
+  const safeStem = clean(stem).replace(/\.{2,}/g, ".") || "game";
+  const safeExt = clean(ext).replace(/\./g, "");
+  return safeExt ? `${safeStem}.${safeExt}` : safeStem;
+}
+
 // ../../packages/flasher-core/dist/ota.js
 var OTA_PORT = 3232;
 async function resumeEsp32Ota(ip, port = OTA_PORT, timeoutMs = 1e4) {
@@ -2487,7 +2500,7 @@ async function uploadRomOta(poster, ip, fileName, body, onProgress, port = OTA_P
   const location = options.location ? `&location=${encodeURIComponent(options.location)}` : "";
   const dir = options.dir ? `&dir=${encodeURIComponent(options.dir)}` : "";
   const insert = options.insert === false ? "&insert=0" : "";
-  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}${dir}${insert}`;
+  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(sdSafeFileName(fileName))}${location}${dir}${insert}`;
   return poster.post(url, body, onProgress);
 }
 function createBrowserXhrPoster() {

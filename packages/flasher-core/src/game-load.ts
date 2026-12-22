@@ -9,6 +9,7 @@ import { detectBinaryImageType } from "./image-type.js";
 import { normalizeFpgaImage } from "./gowin-fs.js";
 import { flashFpgaOta, fetchDeviceStatusText, resumeEsp32Ota, OTA_PORT, type OtaPoster, type OtaProgressCallback } from "./ota.js";
 import { ensureHttpLoader } from "./lifecycle.js";
+import { sdSafeFileName } from "./rom-name.js";
 
 // ---------------------------------------------------------------------------
 // Core files
@@ -122,6 +123,8 @@ export interface LoadGameResult {
   /** BIOS reminders that didn't stop the load (flash slots can't be checked from here yet). */
   notes: string[];
   reply: string;
+  /** Name the game was saved under in /roms/<core>/ (unsafe characters become "_"). */
+  storedName: string;
 }
 
 export class LoadGameStopped extends Error {
@@ -161,7 +164,8 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
   }
 
   if (board.hideOsd) await board.hideOsd().catch(() => {});
+  const storedName = sdSafeFileName(opts.fileName);
   say(`Uploading ${opts.fileName}…`);
-  const reply = await board.upload(core.romDir, opts.fileName, opts.data);
-  return { coreInstalled, notes, reply };
+  const reply = await board.upload(core.romDir, storedName, opts.data);
+  return { coreInstalled, notes, reply, storedName };
 }
