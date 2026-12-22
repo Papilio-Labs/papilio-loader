@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "about": "Papilio Retrocade core catalog. Hand-written fields only; scripts/fetch-cores.mjs adds each core's latest release, file size and SHA-256 at build time. Game and system ROMs are never listed here as files: owners supply them.",
+  "cores": [
+    {
+      "id": "c64",
+      "name": "Commodore 64",
+      "repo": "Papilio-Retrocade/C64Nano",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "\\.(bin|fs)$",
+      "companion": { "coreId": 2, "xmlName": "C64Nano" },
+      "romDir": "c64",
+      "games": [
+        { "ext": ["d64", "g64"], "kind": "floppy", "label": "Disk" },
+        { "ext": ["crt"], "kind": "cartridge", "label": "Cartridge" },
+        { "ext": ["prg"], "kind": "program", "label": "Program" },
+        { "ext": ["tap"], "kind": "tape", "label": "Tape" }
+      ],
+      "bios": [
+        { "slot": "c64-dolphin", "store": "flash", "required": true, "free": false, "note": "The 1541 drive needs a DOS ROM in flash to load disks." }
+      ],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "amiga",
+      "name": "Amiga 500",
+      "repo": "Papilio-Retrocade/NanoMig",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "\\.(bin|fs)$",
+      "companion": { "coreId": 4, "xmlName": "NanoMig" },
+      "romDir": "amiga",
+      "games": [
+        { "ext": ["adf"], "kind": "floppy", "label": "Floppy" },
+        { "ext": ["hdf"], "kind": "harddisk", "label": "Hard disk" }
+      ],
+      "bios": [
+        { "slot": "ks13", "store": "sd-or-flash", "sdFile": "kick.rom", "required": true, "free": false, "note": "Kickstart 1.3 or 3.1. The core reads /roms/amiga/kick.rom from the SD card, or its flash slot if the file is missing." },
+        { "slot": "ks31", "store": "flash", "required": false, "free": false }
+      ],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "atarist",
+      "name": "Atari ST",
+      "repo": "Papilio-Retrocade/MiSTeryNano",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "\\.(bin|fs)$",
+      "companion": { "coreId": 1, "xmlName": "MiSTeryNano" },
+      "romDir": "atarist",
+      "games": [
+        { "ext": ["st"], "kind": "floppy", "label": "Floppy" },
+        { "ext": ["hd", "img"], "kind": "harddisk", "label": "Hard disk" }
+      ],
+      "bios": [
+        { "slot": "tos-st", "store": "flash", "required": true, "free": true, "note": "TOS 1.04, or the free EmuTOS." }
+      ],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "macplus",
+      "name": "Macintosh Plus",
+      "repo": "Papilio-Retrocade/NanoMac",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "\\.(bin|fs)$",
+      "companion": { "coreId": 0, "xmlName": "NanoMac" },
+      "romDir": "macplus",
+      "games": [
+        { "ext": ["dsk"], "kind": "floppy", "label": "Floppy", "sizes": [409600, 819200] },
+        { "ext": ["vhd"], "kind": "harddisk", "label": "SCSI disk" }
+      ],
+      "bios": [
+        { "slot": "mac", "store": "flash", "required": true, "free": false, "note": "Mac Plus ROM (plusrom.bin)." }
+      ],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "apple2",
+      "name": "Apple IIe",
+      "repo": "Papilio-Retrocade/NanoApple2",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "\\.(bin|fs)$",
+      "companion": { "coreId": 0, "xmlName": "NanoAppleIIe" },
+      "romDir": "apple2",
+      "games": [
+        { "ext": ["nib"], "kind": "floppy", "label": "Disk" },
+        { "ext": ["hdv"], "kind": "harddisk", "label": "Hard disk" }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "trs80",
+      "name": "TRS-80 Model I",
+      "repo": "Papilio-Retrocade/TRS80Nano",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "trs80nano_retrocade\\.(bin|fs)$",
+      "companion": { "coreId": 0, "xmlName": "TRS80Nano" },
+      "romDir": "trs80",
+      "games": [
+        { "ext": ["dsk", "jv1"], "kind": "floppy", "label": "Disk" },
+        { "ext": ["cas"], "kind": "tape", "label": "Cassette" },
+        { "ext": ["cmd", "bas"], "kind": "program", "label": "Program" }
+      ],
+      "bios": [
+        { "slot": "trs80-level2", "store": "sd", "sdFile": "level2.rom", "required": true, "free": false, "note": "Level II ROM, 12 or 14 KB. Picked in the menu under Storage, Load ROM after each power-up." }
+      ],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "a2600",
+      "name": "Atari 2600",
+      "repo": "Papilio-Retrocade/A2600Nano",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "a2600nano_retrocade\\.bin$",
+      "companion": { "coreId": 5, "xmlName": "A2600Nano" },
+      "romDir": "a2600",
+      "games": [
+        { "ext": ["a26", "bin", "f8", "f6", "fe", "e0", "3f", "f4", "p2", "fa", "cv", "2k", "ua", "e7", "f0", "32", "ar"], "kind": "cartridge", "label": "Cartridge", "maxSize": 65536 }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "snes",
+      "name": "Super Nintendo",
+      "repo": "Papilio-Retrocade/snescore",
+      "tagPattern": "retrocade",
+      "assetPattern": "\\.(bin|fs)$",
+      "companion": { "coreId": 0, "xmlName": "SNES" },
+      "romDir": "snes",
+      "games": [
+        { "ext": ["sfc", "smc"], "kind": "cartridge", "label": "Cartridge" }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "nes",
+      "name": "Nintendo (NES)",
+      "repo": "Papilio-Retrocade/nestang",
+      "tagPattern": "retrocade",
+      "assetPattern": "nestang_retrocade\\.(bin|fs)$",
+      "companion": { "coreId": 7, "xmlName": null },
+      "romDir": "nes",
+      "games": [
+        { "ext": ["nes"], "kind": "cartridge", "label": "Cartridge" }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    }
+  ]
+}

@@ -16,6 +16,8 @@ on:
       - "packages/flasher-core/**"
       - "packages/loader-ui/**"
       - "scripts/fetch-latest-firmware.mjs"
+      - "scripts/fetch-cores.mjs"
+      - "packages/flasher-core/src/data/cores.json"
       - ".github/workflows/deploy-web.yml"
   schedule:
     # Catches new FPGA-Companion releases even when nothing in this repo
@@ -50,6 +52,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/fetch-latest-firmware.mjs
+
+      - name: Fetch latest core bitstreams
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/fetch-cores.mjs
 
       - name: Checkout papilioworks.com
         uses: actions/checkout@v4
