@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cores and Games — Papilio Retrocade — Papilio Works</title>
+  <meta name="description" content="Pick a system and load a game on your Papilio Retrocade. The right core goes on the board first.">
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="../images/favicon-192.png">
+  <link rel="apple-touch-icon" href="../images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/brand.css?v=2">
+  <link rel="stylesheet" href="../css/widgets.css">
+  <style>
+    .core-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+    .core-card h2 { margin: 0 0 .25rem; font-size: 1.2rem; }
+    .core-card.is-running { outline: 2px solid var(--accent, #f5a623); }
+    .core-card .flash-row { gap: .5rem; flex-wrap: wrap; }
+    .core-license { font-size: .85rem; opacity: .8; }
+    .file-picker.is-disabled { opacity: .5; pointer-events: none; }
+    .drop-zone { border: 2px dashed currentColor; border-radius: 8px; padding: 1.25rem; text-align: center; margin: 1rem 0; opacity: .85; }
+    .drop-zone.is-over { opacity: 1; background: rgba(245, 166, 35, .08); }
+    .board-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    .board-row input { padding: .45rem .6rem; min-width: 12rem; }
+    #system-choice { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .5rem; }
+    #cores-log { max-height: 14rem; overflow: auto; white-space: pre-wrap; font-size: .8rem; }
+  </style>
+</head>
+<body>
+
+  <header class="site-header">
+    <nav class="nav container">
+      <a href="../" class="nav-logo"><img src="../images/favicon-192.png" alt="" width="32" height="32">Papilio<span class="accent">Works</span></a>
+      <ul class="nav-links">
+        <li><a href="../#features">Features</a></li>
+        <li><a href="./" class="accent">Cores</a></li>
+        <li><a href="../docs/">Docs</a></li>
+        <li><a href="../board-recovery/">Recovery</a></li>
+        <li><a href="../loader/">Loader</a></li>
+        <li><a href="https://community.papilioworks.com">Community</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="container flash-page">
+    <div class="flash-intro">
+      <div class="hero-eyebrow">Cores and Games</div>
+      <h1 class="section-title">Pick a System, Load a Game</h1>
+      <p class="section-sub">
+        Choose <strong>Load a game</strong> on a system, or drop a file below. If another system is
+        on the board, this page asks, then puts the right core on first. Games are saved to the SD card
+        in <code>/roms/&lt;system&gt;/</code>. Your games and BIOS files are read on this computer and
+        sent only to your board; nothing is uploaded anywhere else.
+      </p>
+      <p class="section-sub">
+        Needs the board on your WiFi with an SD card in it. New board? Set it up on the
+        <a href="../board-recovery/">Board Recovery</a> page first.
+      </p>
+    </div>
+
+    <section class="flash-step">
+      <div class="board-row">
+        <label for="board-ip"><strong>Board IP address</strong></label>
+        <input id="board-ip" type="text" inputmode="decimal" placeholder="192.168.1.50" autocomplete="off">
+        <button id="btn-check-board" class="btn btn-outline" disabled>Check board</button>
+      </div>
+      <p class="flash-status" id="board-status"></p>
+    </section>
+
+    <div id="drop-zone" class="drop-zone">
+      <p><strong>Drop a game here</strong> and the page works out which system it's for.</p>
+      <label class="btn btn-outline file-picker"><input id="drop-input" type="file" hidden>Choose a file…</label>
+      <p class="flash-status" id="drop-status"></p>
+      <div id="system-choice"></div>
+    </div>
+
+    <div id="core-cards" class="core-grid"></div>
+
+    <details class="flash-advanced">
+      <summary>Activity log</summary>
+      <pre id="cores-log"></pre>
+    </details>
+  </main>
+
+  <script type="module" src="cores.bundle.js?v=0.6.1"></script>
+  <script src="../js/brand.js"></script>
+</body>
+</html>

@@ -121,6 +121,11 @@ export interface RomUploadOptions {
   // "root" saves to the SD-card root (FPGA-Companion v2.1.0+). Omitted, the
   // Companion saves to /roms/.
   location?: "root";
+  // A core's own folder under /roms (Companion builds with "rom-dir" in
+  // PAPILIO_FEATURES). Older builds ignore it and save to /roms/.
+  dir?: string;
+  // false: save only, don't insert into the running core.
+  insert?: boolean;
 }
 
 // POST /rom-load?name=... — writes a ROM image to the Companion's SD card
@@ -135,8 +140,34 @@ export async function uploadRomOta(
   options: RomUploadOptions = {}
 ): Promise<string> {
   const location = options.location ? `&location=${encodeURIComponent(options.location)}` : "";
-  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}`;
+  const dir = options.dir ? `&dir=${encodeURIComponent(options.dir)}` : "";
+  const insert = options.insert === false ? "&insert=0" : "";
+  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}${dir}${insert}`;
   return poster.post(url, body, onProgress);
+}
+
+// GET /rom-exists?dir=&name= (FPGA-Companion builds with "rom-exists" in
+// PAPILIO_FEATURES): true or false, or null when the board can't answer.
+export async function romExistsOta(
+  ip: string,
+  dir: string,
+  name: string,
+  port: number = OTA_PORT,
+  timeoutMs = 3000
+): Promise<boolean | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://${ip}:${port}/rom-exists?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}`, { signal: controller.signal });
+    const text = (await res.text()).trim();
+    if (res.ok && /^yes\b/.test(text)) return true;
+    if (res.status === 404 && /^no\b/.test(text)) return false;
+    return null; // older Companion: the route doesn't exist
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // Browser-only poster (uses XMLHttpRequest for real upload.onprogress events

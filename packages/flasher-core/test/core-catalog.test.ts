@@ -116,3 +116,21 @@ describe("checkRunningCore", () => {
     expect(checkRunningCore(STATUS_OLD, snes).state).toBe("unknown");
   });
 });
+
+import { pickCoreRelease } from "../src/core-catalog.js";
+describe("pickCoreRelease", () => {
+  const a = (name: string) => ({ name, size: 100, browser_download_url: `https://x/${name}` });
+  it("picks the newest matching release and its .bin", () => {
+    const r = pickCoreRelease(findCore("amiga")!, [
+      { tag_name: "v0.9", published_at: "2026-12-21T00:00:00Z", assets: [a("x.bin")] },
+      { tag_name: "v0.2-retrocade", published_at: "2026-12-21T00:00:00Z", assets: [a("nanomig.fs"), a("nanomig.bin")] },
+      { tag_name: "v0.1-retrocade", published_at: "2026-12-17T00:00:00Z", assets: [a("old.bin")] },
+    ]);
+    expect(r.release).toMatchObject({ available: true, release: "v0.2-retrocade", fileName: "nanomig.bin", format: "bin" });
+    expect(r.url).toBe("https://x/nanomig.bin");
+  });
+  it("says why when nothing fits", () => {
+    expect(pickCoreRelease(findCore("amiga")!, []).release.reason).toMatch(/no release/);
+    expect(pickCoreRelease(findCore("amiga")!, [{ tag_name: "v1-retrocade", published_at: "2026-12-21T00:00:00Z", assets: [a("a.bin"), a("b.bin")] }]).release.available).toBe(false);
+  });
+});

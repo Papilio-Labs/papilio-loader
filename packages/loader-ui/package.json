@@ -8,7 +8,8 @@
     "./flash-page.js": "./src/flash-page.js",
     "./loader-page.js": "./src/loader-page.js",
     "./dom.js": "./src/dom.js",
-    "./wifi-log.js": "./src/wifi-log.js"
+    "./wifi-log.js": "./src/wifi-log.js",
+    "./cores-page.js": "./src/cores-page.js"
   },
   "dependencies": {
     "@papilio-loader/flasher-core": "*"

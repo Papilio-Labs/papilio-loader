@@ -22,6 +22,7 @@ const entries = [
   { entry: "src/board-recovery-entry.js", outfile: "board-recovery/board-recovery.bundle.js" },
   { entry: "src/loader-entry.js", outfile: "loader/loader.bundle.js" },
   { entry: "src/wifi-log-entry.js", outfile: "wifi-log/wifi-log.bundle.js" },
+  { entry: "src/cores-entry.js", outfile: "cores/cores.bundle.js" },
 ];
 
 const watch = process.argv.includes("--watch");

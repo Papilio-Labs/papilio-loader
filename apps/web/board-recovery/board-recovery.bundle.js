@@ -2485,7 +2485,9 @@ async function flashFpgaOta(poster, ip, endpoint, body, onProgress, port = OTA_P
 }
 async function uploadRomOta(poster, ip, fileName, body, onProgress, port = OTA_PORT, options = {}) {
   const location = options.location ? `&location=${encodeURIComponent(options.location)}` : "";
-  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}`;
+  const dir = options.dir ? `&dir=${encodeURIComponent(options.dir)}` : "";
+  const insert = options.insert === false ? "&insert=0" : "";
+  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}${dir}${insert}`;
   return poster.post(url, body, onProgress);
 }
 function createBrowserXhrPoster() {
@@ -10335,6 +10337,10 @@ function planRomFolder(files) {
   }
   return { assignments, notUsed, missing };
 }
+
+// ../../packages/flasher-core/dist/game-detect.js
+var KB3 = 1024;
+var MAC_FLOPPY_SIZES = /* @__PURE__ */ new Set([400 * KB3, 800 * KB3]);
 
 // ../../packages/loader-ui/src/dom.js
 function makeLogger(logEl) {

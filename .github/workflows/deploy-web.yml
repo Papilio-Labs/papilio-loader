@@ -72,6 +72,7 @@ jobs:
           rsync -a --delete apps/web/board-recovery/ papilioworks.com/board-recovery/
           rsync -a --delete apps/web/getting-started/ papilioworks.com/getting-started/
           rsync -a --delete apps/web/loader/ papilioworks.com/loader/
+          rsync -a --delete apps/web/cores/ papilioworks.com/cores/
           rsync -a apps/web/css/ papilioworks.com/css/
 
       - name: Commit and push if changed
@@ -80,7 +81,7 @@ jobs:
           set -euo pipefail
           git config user.name "papilio-loader-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add -A -- getting-started board-recovery loader css
+          git add -A -- getting-started board-recovery loader cores css
           if git diff --cached --quiet; then
             echo "No changes to board-recovery/, getting-started/, loader/, or css/ — nothing to sync."
             exit 0

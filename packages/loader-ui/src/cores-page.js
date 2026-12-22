@@ -1,0 +1,344 @@
+// cores-page.js — "Cores and games": one card per Retrocade system. Each
+// card's main button loads a game; the page puts that system's core on the
+// board first if it isn't running (after asking), checks its BIOS, then
+// uploads the game to /roms/<core>/ on the SD card through FPGA-Companion.
+// A file dropped anywhere on the page is matched to its system first.
+//
+// WiFi only: ROM uploads go through Companion's HTTP server, so the board's
+// IP is needed. Game and BIOS files are read on this computer and sent only
+// to the board.
+import {
+  CORE_CATALOG,
+  OTA_PORT,
+  checkRunningCore,
+  createBrowserXhrPoster,
+  fetchDeviceStatusText,
+  findCore,
+  gameExtensions,
+  identifyGame,
+  installCoreOverWifi,
+  loadGame,
+  needsSystemChoice,
+  parseCompanionFeatures,
+  parseRunningCore,
+  matchRunningCore,
+  prepareCoreBitstream,
+  romExistsOta,
+  uploadRomOta,
+  LoadGameStopped,
+} from "@papilio-loader/flasher-core";
+import { setStatus } from "./dom.js";
+
+const IP_KEY = "papilio.cores.ip";
+const LAST_CORE_KEY = "papilio.cores.lastWritten";
+
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* private mode */ }
+}
+function lastWrittenFor(ip) {
+  try { return JSON.parse(storageGet(LAST_CORE_KEY) || "{}")[ip]; } catch { return undefined; }
+}
+function rememberWritten(ip, coreId) {
+  let map = {};
+  try { map = JSON.parse(storageGet(LAST_CORE_KEY) || "{}"); } catch { /* reset */ }
+  map[ip] = coreId;
+  storageSet(LAST_CORE_KEY, JSON.stringify(map));
+}
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+/**
+ * @param {object} [options]
+ * @param {Document} [options.doc]
+ * @param {string} [options.manifestUrl] where cores-manifest.json and the mirrored bitstreams live
+ * @param {(url: string) => Promise<Uint8Array>} [options.fetchCoreFile] override for the desktop app
+ */
+export function initCoresPage(options = {}) {
+  const doc = options.doc ?? document;
+  const manifestUrl = options.manifestUrl ?? "../board-recovery/firmware/cores/cores-manifest.json";
+  const baseUrl = manifestUrl.replace(/[^/]*$/, "");
+  const poster = createBrowserXhrPoster();
+  const els = {
+    ip: doc.getElementById("board-ip"),
+    check: doc.getElementById("btn-check-board"),
+    boardStatus: doc.getElementById("board-status"),
+    cards: doc.getElementById("core-cards"),
+    drop: doc.getElementById("drop-zone"),
+    dropInput: doc.getElementById("drop-input"),
+    dropStatus: doc.getElementById("drop-status"),
+    choice: doc.getElementById("system-choice"),
+    log: doc.getElementById("cores-log"),
+  };
+
+  let manifest = { cores: [] };
+  let running = null; // CoreEntry or null
+  let busy = false;
+  const cardEls = new Map();
+
+  const log = (line) => {
+    if (!els.log) return;
+    els.log.textContent += `${new Date().toLocaleTimeString()}  ${line}\n`;
+    els.log.scrollTop = els.log.scrollHeight;
+  };
+
+  const releaseOf = (id) => manifest.cores.find((c) => c.id === id);
+  const ip = () => els.ip.value.trim();
+
+  els.ip.value = storageGet(IP_KEY) || "";
+
+  // ---------------------------------------------------------------- cards
+  function renderCards() {
+    els.cards.replaceChildren();
+    for (const core of CORE_CATALOG.cores) {
+      const rel = releaseOf(core.id);
+      const card = doc.createElement("section");
+      card.className = "flash-step core-card";
+      card.dataset.core = core.id;
+
+      const h = doc.createElement("h2");
+      h.textContent = core.name;
+      const meta = doc.createElement("p");
+      meta.className = "flash-step-desc";
+      const exts = gameExtensions(core).map((e) => `.${e}`).join(" ");
+      meta.textContent = `${rel?.available ? `Core ${rel.release}` : "Core not available yet"} · Games: ${exts}`;
+
+      const bios = core.bios.filter((b) => b.required);
+      const biosLine = doc.createElement("p");
+      biosLine.className = "flash-step-desc";
+      if (bios.length) {
+        biosLine.textContent = `Needs your own BIOS: ${bios.map((b) => b.note ?? b.slot).join(" ")}`;
+        if (bios.some((b) => b.store !== "sd")) {
+          const a = doc.createElement("a");
+          a.href = "../board-recovery/#step-system-roms";
+          a.textContent = " Install BIOS files";
+          biosLine.append(a);
+        }
+      }
+
+      const state = doc.createElement("p");
+      state.className = "flash-status";
+
+      const row = doc.createElement("div");
+      row.className = "flash-row";
+      const pick = doc.createElement("label");
+      pick.className = "btn btn-primary file-picker";
+      const input = doc.createElement("input");
+      input.type = "file";
+      input.accept = gameExtensions(core).map((e) => `.${e}`).join(",");
+      input.hidden = true;
+      pick.append(input, "Load a game");
+      input.addEventListener("change", () => {
+        const file = input.files?.[0];
+        input.value = "";
+        if (file) runLoad(core, file, state);
+      });
+      const install = doc.createElement("button");
+      install.className = "btn btn-outline";
+      install.textContent = "Switch to this system";
+      install.addEventListener("click", () => runInstall(core, state));
+      row.append(pick, install);
+
+      const license = doc.createElement("p");
+      license.className = "flash-step-desc core-license";
+      license.textContent = `${core.license}${core.preinstall ? "" : " · download only"} · `;
+      const src = doc.createElement("a");
+      src.href = `https://github.com/${core.repo}`;
+      src.target = "_blank";
+      src.rel = "noopener";
+      src.textContent = "source";
+      license.append(src);
+
+      card.append(h, meta, biosLine, row, state, license);
+      els.cards.append(card);
+      cardEls.set(core.id, { card, state, install, pick, input, available: !!rel?.available });
+    }
+    updateButtons();
+  }
+
+  function updateButtons() {
+    const haveIp = IPV4.test(ip());
+    for (const [id, c] of cardEls) {
+      const isRunning = running?.id === id;
+      c.card.classList.toggle("is-running", isRunning);
+      c.install.disabled = busy || !haveIp || !c.available || isRunning;
+      c.install.textContent = isRunning ? "Running now" : "Switch to this system";
+      c.input.disabled = busy || !haveIp;
+      c.pick.classList.toggle("is-disabled", busy || !haveIp);
+    }
+    els.check.disabled = busy || !haveIp;
+  }
+
+  // ---------------------------------------------------------------- board
+  async function checkBoard() {
+    if (!IPV4.test(ip())) {
+      setStatus(els.boardStatus, "Enter the board's IP address, for example 192.168.1.50.", "error");
+      return null;
+    }
+    storageSet(IP_KEY, ip());
+    try {
+      const text = await fetchDeviceStatusText(ip(), OTA_PORT, 3000);
+      const r = parseRunningCore(text);
+      const features = parseCompanionFeatures(text);
+      if (/Papilio ESP Bootloader/.test(text)) {
+        running = null;
+        setStatus(els.boardStatus, "The board is in the bootloader. Loading a game starts FPGA-Companion again.");
+      } else if (r) {
+        running = matchRunningCore(r) ?? null;
+        setStatus(els.boardStatus, running ? `Running: ${running.name}${r.version ? ` (${r.version})` : ""}.` : `Running a core this page doesn't know (${r.name ?? `ID ${r.coreId}`}).`, "ok");
+      } else {
+        running = findCore(lastWrittenFor(ip()) ?? "") ?? null;
+        setStatus(els.boardStatus, running
+          ? `This FPGA-Companion doesn't say which core runs; this page last put ${running.name} on it.`
+          : "This FPGA-Companion doesn't say which core runs. Update it, or switch to a system to be sure.");
+      }
+      if (!features.includes("rom-dir")) log("This FPGA-Companion saves every game to /roms/ (no per-system folders yet).");
+      updateButtons();
+      return text;
+    } catch (err) {
+      running = null;
+      setStatus(els.boardStatus, `No answer from ${ip()}: ${err.message}. Check the IP and that the board is on WiFi.`, "error");
+      updateButtons();
+      return null;
+    }
+  }
+
+  async function downloadCore(core) {
+    const rel = releaseOf(core.id);
+    if (!rel?.available) throw new Error(`The ${core.name} core isn't available for download yet${rel?.reason ? ` (${rel.reason})` : ""}.`);
+    const url = `${baseUrl}${encodeURIComponent(rel.fileName)}`;
+    let data;
+    if (options.fetchCoreFile) {
+      data = await options.fetchCoreFile(url);
+    } else {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`download failed (HTTP ${res.status})`);
+      data = new Uint8Array(await res.arrayBuffer());
+    }
+    return prepareCoreBitstream(rel, data);
+  }
+
+  function boardAccess(state) {
+    return {
+      status: () => fetchDeviceStatusText(ip(), OTA_PORT, 3000),
+      installCore: async (core) => {
+        const bitstream = await downloadCore(core);
+        await installCoreOverWifi({
+          ip: ip(),
+          bitstream,
+          poster,
+          onStatus: (t) => { setStatus(state, t); log(`${core.name}: ${t}`); },
+          onProgress: (done, total) => setStatus(state, `Writing the ${core.name} core… ${Math.round((done / total) * 100)}%`),
+        });
+        rememberWritten(ip(), core.id);
+        running = core;
+      },
+      romExists: (dir, name) => romExistsOta(ip(), dir, name),
+      upload: (dir, name, data) => uploadRomOta(poster, ip(), name, data, (done, total) =>
+        setStatus(state, `Uploading ${name}… ${Math.round((done / total) * 100)}%`), OTA_PORT, { dir }),
+    };
+  }
+
+  function confirmSwitch(from, to) {
+    const now = from.state === "other" && from.core ? `the ${from.core.name} core` : "the core on the board";
+    return Promise.resolve(window.confirm(`This replaces ${now} with the ${to.name} core. The board restarts during the switch. Continue?`));
+  }
+
+  async function runLoad(core, file, state) {
+    if (busy) return;
+    if (!IPV4.test(ip())) { setStatus(state, "Enter the board's IP address at the top first.", "error"); return; }
+    busy = true; updateButtons();
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      const result = await loadGame({
+        core, fileName: file.name, data,
+        board: boardAccess(state),
+        lastWrittenId: lastWrittenFor(ip()),
+        confirmCoreSwitch: confirmSwitch,
+        onStatus: (t) => { setStatus(state, t); log(`${core.name}: ${t}`); },
+      });
+      for (const n of result.notes) log(`${core.name}: ${n}`);
+      setStatus(state, `${file.name} is loaded${result.coreInstalled ? ` on the new ${core.name} core` : ""}.${result.notes.length ? ` ${result.notes[0]}` : ""}`, "ok");
+      log(`${core.name}: ${result.reply.trim()}`);
+    } catch (err) {
+      const msg = err instanceof LoadGameStopped ? err.message : `That didn't work: ${err.message}`;
+      setStatus(state, msg, err instanceof LoadGameStopped && err.reason === "cancelled" ? undefined : "error");
+      log(`${core.name}: ${msg}`);
+    } finally {
+      busy = false;
+      await checkBoard();
+    }
+  }
+
+  async function runInstall(core, state) {
+    if (busy) return;
+    busy = true; updateButtons();
+    try {
+      const text = await fetchDeviceStatusText(ip(), OTA_PORT, 3000).catch(() => "");
+      const check = checkRunningCore(text, core, lastWrittenFor(ip()));
+      if (check.state !== "running" && !(await confirmSwitch(check, core))) { setStatus(state, "Nothing was changed."); return; }
+      await boardAccess(state).installCore(core);
+      setStatus(state, `The ${core.name} core is on the board.`, "ok");
+    } catch (err) {
+      setStatus(state, `That didn't work: ${err.message}`, "error");
+      log(`${core.name}: ${err.message}`);
+    } finally {
+      busy = false;
+      await checkBoard();
+    }
+  }
+
+  // ---------------------------------------------------------------- drop
+  async function handleDropped(file) {
+    els.choice.replaceChildren();
+    const data = new Uint8Array(await file.arrayBuffer());
+    const id = identifyGame(file.name, data);
+    if (id.kind === "bios") {
+      setStatus(els.dropStatus, `${file.name} looks like a system ROM (${id.rom.label}). Install it from BIOS / System ROMs on the Board Recovery page.`);
+      return;
+    }
+    if (id.kind === "unknown") { setStatus(els.dropStatus, id.reason, "error"); return; }
+    if (!needsSystemChoice(id)) {
+      const core = id.candidates[0].core;
+      setStatus(els.dropStatus, `${file.name}: ${core.name} (${id.candidates[0].reason}).`);
+      await runLoad(core, file, cardEls.get(core.id).state);
+      return;
+    }
+    setStatus(els.dropStatus, `${file.name} could be for more than one system. Which one?`);
+    for (const c of id.candidates) {
+      const b = doc.createElement("button");
+      b.className = "btn btn-outline";
+      b.textContent = c.core.name;
+      b.addEventListener("click", () => { els.choice.replaceChildren(); runLoad(c.core, file, cardEls.get(c.core.id).state); });
+      els.choice.append(b);
+    }
+  }
+
+  els.drop.addEventListener("dragover", (e) => { e.preventDefault(); els.drop.classList.add("is-over"); });
+  els.drop.addEventListener("dragleave", () => els.drop.classList.remove("is-over"));
+  els.drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    els.drop.classList.remove("is-over");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleDropped(file);
+  });
+  els.dropInput.addEventListener("change", () => {
+    const file = els.dropInput.files?.[0];
+    els.dropInput.value = "";
+    if (file) handleDropped(file);
+  });
+
+  els.ip.addEventListener("input", updateButtons);
+  els.ip.addEventListener("change", () => checkBoard());
+  els.check.addEventListener("click", () => checkBoard());
+
+  // ---------------------------------------------------------------- start
+  renderCards();
+  fetch(manifestUrl)
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+    .then((m) => { manifest = m; renderCards(); })
+    .catch((err) => log(`Core list unavailable (${err.message}); cores can't be installed from this page right now.`))
+    .finally(() => { if (IPV4.test(ip())) checkBoard(); });
+}

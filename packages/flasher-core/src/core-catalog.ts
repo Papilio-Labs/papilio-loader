@@ -202,3 +202,36 @@ export function checkRunningCore(
   }
   return { state: "unknown", reason: "This board's FPGA-Companion doesn't report which core is running, and this Loader hasn't written one to it." };
 }
+
+// ---------------------------------------------------------------------------
+// Picking a release straight from GitHub (desktop app; the web page uses the
+// mirrored cores-manifest.json instead, since browsers can't download GitHub
+// release files). scripts/fetch-cores.mjs follows the same rules.
+// ---------------------------------------------------------------------------
+
+export interface GithubAsset { name: string; size: number; browser_download_url: string }
+export interface GithubRelease { tag_name: string; published_at: string; draft?: boolean; prerelease?: boolean; html_url?: string; assets?: GithubAsset[] }
+
+/** Newest non-draft release matching the core's tag pattern (a prerelease only if nothing else matches), and its one bitstream file. */
+export function pickCoreRelease(core: CoreEntry, releases: GithubRelease[]): { release: CoreRelease; url?: string } {
+  const tagRe = new RegExp(core.tagPattern);
+  const matching = releases
+    .filter((r) => !r.draft && tagRe.test(r.tag_name))
+    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  const rel = matching.find((r) => !r.prerelease) ?? matching[0];
+  if (!rel) return { release: { id: core.id, available: false, reason: `no release tag matches /${core.tagPattern}/` } };
+  const assetRe = new RegExp(core.assetPattern, "i");
+  const files = (rel.assets ?? []).filter((a) => assetRe.test(a.name));
+  const bins = files.filter((a) => /\.bin$/i.test(a.name));
+  const pool = bins.length ? bins : files;
+  if (pool.length !== 1) {
+    return { release: { id: core.id, available: false, release: rel.tag_name,
+      reason: pool.length ? `${rel.tag_name} has more than one bitstream (${files.map((f) => f.name).join(", ")})` : `${rel.tag_name} has no bitstream file` } };
+  }
+  const asset = pool[0];
+  return {
+    release: { id: core.id, available: true, release: rel.tag_name, publishedAt: rel.published_at, releaseUrl: rel.html_url,
+      fileName: asset.name, format: /\.fs$/i.test(asset.name) ? "fs" : "bin", size: asset.size },
+    url: asset.browser_download_url,
+  };
+}

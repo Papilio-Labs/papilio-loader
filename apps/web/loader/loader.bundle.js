@@ -9787,6 +9787,225 @@ function detectBinaryImageType(data) {
   return "unknown";
 }
 
+// ../../packages/flasher-core/dist/gowin-fs.js
+var CHAR_0 = 48;
+var CHAR_1 = 49;
+var CHAR_SLASH = 47;
+var CHAR_LF = 10;
+var CHAR_CR = 13;
+var CHAR_SPACE = 32;
+var CHAR_TAB = 9;
+var MAX_FS_TEXT_LENGTH = 2097152 * 8 * 2;
+function isSpace(c) {
+  return c === CHAR_SPACE || c === CHAR_TAB || c === CHAR_CR;
+}
+function isGowinFsText(data) {
+  let i = 0;
+  if (data.length >= 3 && data[0] === 239 && data[1] === 187 && data[2] === 191)
+    i = 3;
+  while (i < data.length && (isSpace(data[i]) || data[i] === CHAR_LF))
+    i++;
+  if (i >= data.length)
+    return false;
+  const c = data[i];
+  if (c === CHAR_SLASH)
+    return i + 1 < data.length && data[i + 1] === CHAR_SLASH;
+  return c === CHAR_0 || c === CHAR_1;
+}
+function parseGowinFs(input) {
+  const data = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  if (data.length > MAX_FS_TEXT_LENGTH) {
+    throw new Error(`The .fs file is too large (${data.length} characters).`);
+  }
+  const out = new Uint8Array(Math.ceil(data.length / 8));
+  let outLength = 0;
+  let current = 0;
+  let bitCount = 0;
+  let line = 1;
+  let lineStart = true;
+  let inComment = false;
+  let i = 0;
+  if (data.length >= 3 && data[0] === 239 && data[1] === 187 && data[2] === 191)
+    i = 3;
+  for (; i < data.length; i++) {
+    const c = data[i];
+    if (c === CHAR_LF) {
+      line++;
+      lineStart = true;
+      inComment = false;
+      continue;
+    }
+    if (inComment)
+      continue;
+    if (isSpace(c))
+      continue;
+    if (lineStart && c === CHAR_SLASH) {
+      if (i + 1 < data.length && data[i + 1] === CHAR_SLASH) {
+        inComment = true;
+        continue;
+      }
+    }
+    lineStart = false;
+    if (c !== CHAR_0 && c !== CHAR_1) {
+      throw new Error(`Line ${line} of the .fs file has a character other than 0 or 1, so it isn't a Gowin bitstream.`);
+    }
+    current = current << 1 | c - CHAR_0;
+    bitCount++;
+    if (bitCount === 8) {
+      out[outLength++] = current;
+      current = 0;
+      bitCount = 0;
+    }
+  }
+  if (bitCount !== 0) {
+    throw new Error(`The .fs file has ${outLength * 8 + bitCount} bits, which isn't a whole number of bytes.`);
+  }
+  if (outLength === 0) {
+    throw new Error("The .fs file has no bitstream data.");
+  }
+  return out.slice(0, outLength);
+}
+function normalizeFpgaImage(data) {
+  return isGowinFsText(data) ? parseGowinFs(data) : data;
+}
+function isFpgaBitstreamFilename(name) {
+  return /\.(bin|fs)$/i.test(name);
+}
+
+// ../../packages/flasher-core/dist/system-roms.js
+var KB = 1024;
+var SYSTEM_ROM_SLOTS = [
+  {
+    id: "ks31",
+    group: "Amiga (NanoMig)",
+    label: "Kickstart 3.1",
+    addr: 4194304,
+    sizes: [512 * KB],
+    check: "kickstart",
+    help: "512 KB, the default. Decrypted ROM only.",
+    want: "Kickstart v3.1 rev 40.63 (A500/A600/A2000), 512 KB, decrypted."
+  },
+  {
+    id: "ks13",
+    group: "Amiga (NanoMig)",
+    label: "Kickstart 1.3",
+    addr: 7340032,
+    sizes: [256 * KB, 512 * KB],
+    check: "kickstart",
+    copies: { [256 * KB]: [7602176] },
+    help: "256 KB (written twice, as NanoMig expects) or the 512 KB HDD-boot ROM.",
+    want: "Kickstart v1.3 rev 34.5 (A500/A1000/A2000), 256 KB, or the 512 KB HDD-boot 1.3."
+  },
+  {
+    id: "ks32",
+    group: "Amiga (NanoMig)",
+    label: "Kickstart 3.2",
+    addr: 7864320,
+    sizes: [512 * KB],
+    check: "kickstart",
+    help: "512 KB.",
+    want: "Kickstart v3.2, 512 KB, decrypted."
+  },
+  {
+    id: "mac",
+    group: "Macintosh (NanoMac)",
+    label: "Mac Plus ROM",
+    addr: 4718592,
+    sizes: [128 * KB],
+    check: "macplus",
+    help: "128 KB plusrom.bin.",
+    want: 'Mac Plus ROM (plusrom.bin), 128 KB. Version 3 "Loud Harmonicas" (4D1F8172) is the usual one.'
+  },
+  {
+    id: "tos-st",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, ST (e.g. 1.04)",
+    addr: 1048576,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "192 KB TOS or 256 KB EmuTOS.",
+    want: "Atari TOS 1.04 for the ST (192 KB), or EmuTOS 256 KB (free)."
+  },
+  {
+    id: "tos-ste",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, STE (e.g. 1.62)",
+    addr: 1310720,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "192 KB TOS or 256 KB EmuTOS.",
+    want: "Atari TOS 1.62 for the STE (192 KB), or EmuTOS 256 KB (free)."
+  },
+  {
+    id: "tos-st2",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, secondary ST (e.g. 2.06)",
+    addr: 1572864,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "Optional second ST ROM.",
+    want: "Atari TOS 2.06, 256 KB. Optional second ROM."
+  },
+  {
+    id: "tos-ste2",
+    group: "Atari ST (MiSTeryNano)",
+    label: "TOS, secondary STE (e.g. 2.06)",
+    addr: 1835008,
+    sizes: [192 * KB, 256 * KB],
+    check: "none",
+    help: "Optional second STE ROM.",
+    want: "Atari TOS 2.06, 256 KB. Optional second ROM."
+  },
+  {
+    id: "c64-dolphin",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "Dolphin DOS 2",
+    addr: 2097152,
+    sizes: [32 * KB],
+    check: "none",
+    help: "32 KB, the default drive ROM.",
+    want: "Dolphin DOS 2.0 for the 1541, 32 KB. The default drive ROM."
+  },
+  {
+    id: "c64-cbm",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "CBM DOS 2.6",
+    addr: 2146304,
+    sizes: [16 * KB],
+    check: "none",
+    help: "16 KB, the stock 1541 ROM.",
+    want: "Commodore 1541 DOS 2.6 (CBM DOS), 16 KB."
+  },
+  {
+    id: "c64-speed",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "SpeedDOS Plus",
+    addr: 2179072,
+    sizes: [16 * KB],
+    check: "none",
+    help: "16 KB, optional.",
+    want: "SpeedDOS Plus for the 1541, 16 KB. Optional."
+  },
+  {
+    id: "c64-jiffy",
+    group: "Commodore 64 (C64Nano) 1541 DOS",
+    label: "JiffyDOS",
+    addr: 2211840,
+    sizes: [16 * KB],
+    check: "none",
+    help: "16 KB, optional.",
+    want: "JiffyDOS 1541 ROM, 16 KB. Optional."
+  }
+];
+
+// ../../packages/flasher-core/dist/rom-detect.js
+var KB2 = 1024;
+var CANDIDATE_SIZES = /* @__PURE__ */ new Set([16 * KB2, 32 * KB2, 128 * KB2, 192 * KB2, 256 * KB2, 512 * KB2]);
+
+// ../../packages/flasher-core/dist/game-detect.js
+var KB3 = 1024;
+var MAC_FLOPPY_SIZES = /* @__PURE__ */ new Set([400 * KB3, 800 * KB3]);
+
 // ../../packages/loader-ui/src/dom.js
 function makeLogger(logEl) {
   return function log(line, kind) {
@@ -9815,7 +10034,9 @@ function setStatus(el, message, kind) {
 
 // ../../packages/loader-ui/src/saved-files.js
 function binFilename(name) {
-  return /\.bin$/i.test(name) ? name : `${name}.bin`;
+  if (/\.bin$/i.test(name)) return name;
+  if (/\.fs$/i.test(name)) return name.replace(/\.fs$/i, ".bin");
+  return `${name}.bin`;
 }
 function initSavedFiles(doc, win, validateFile) {
   const api = win.papilioDesktop?.savedFiles;
@@ -9912,10 +10133,13 @@ function initSavedFiles(doc, win, validateFile) {
   }
   async function save(type, file = doc.getElementById(`${type}-file`).files[0]) {
     if (!file) throw new Error("Select a file to save first.");
-    if (await validateFile(file, type) !== type) throw new Error(`Select a valid ${type.toUpperCase()} .bin file.`);
+    const fileKind = type === "fpga" ? ".fs or .bin" : ".bin";
+    if (await validateFile(file, type) !== type) throw new Error(`Select a valid ${type.toUpperCase()} ${fileKind} file.`);
     const name = binFilename(doc.getElementById(`${type}-save-name`).value.trim() || file.name);
     const description = doc.getElementById(`${type}-save-description`).value;
-    await api.add(name, type, description, await file.arrayBuffer());
+    const raw = await file.arrayBuffer();
+    const data = type === "fpga" ? normalizeFpgaImage(new Uint8Array(raw)) : raw;
+    await api.add(name, type, description, data);
     doc.getElementById(`${type}-save`).checked = false;
     await refresh();
     setStatus(status, `Saved ${name} to the library.`, "ok");
@@ -10740,7 +10964,7 @@ ${line}`.slice(-12e3);
   });
   els.fpgaFile.addEventListener("change", () => {
     const file = els.fpgaFile.files[0];
-    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .bin\u2026";
+    els.fpgaFileLabel.textContent = file ? file.name : "Choose bitstream .fs or .bin\u2026";
     validateSelectedFile(file, "fpga").then((type) => {
       fpgaImageType = type;
       updateFlashFpgaEnabled();
@@ -10751,10 +10975,13 @@ ${line}`.slice(-12e3);
   }
   function validateFpgaFile(file) {
     if (!file) return null;
-    if (!/\.bin$/i.test(file.name)) {
-      return 'Only .bin (Gowin "Binary File") bitstreams are supported \u2014 .fs files are not yet parsed by the firmware.';
+    if (!isFpgaBitstreamFilename(file.name)) {
+      return 'Choose a Gowin bitstream: a .fs file or a .bin ("Binary File") export.';
     }
     return null;
+  }
+  async function readFpgaFile(file) {
+    return normalizeFpgaImage(new Uint8Array(await file.arrayBuffer()));
   }
   async function validateSelectedFile(file, expectedType) {
     if (!file) return null;
@@ -10763,7 +10990,14 @@ ${line}`.slice(-12e3);
       setStatus(expectedType === "fpga" ? els.statusFpga : els.statusEsp32, extensionError, "error");
       return "unknown";
     }
-    const type = detectBinaryImageType(new Uint8Array(await file.arrayBuffer()));
+    let type;
+    try {
+      const data = expectedType === "fpga" ? await readFpgaFile(file) : new Uint8Array(await file.arrayBuffer());
+      type = detectBinaryImageType(data);
+    } catch (err2) {
+      setStatus(expectedType === "fpga" ? els.statusFpga : els.statusEsp32, err2.message, "error");
+      return "unknown";
+    }
     if (type !== expectedType) {
       const label = expectedType === "fpga" ? "a Gowin FPGA bitstream" : "ESP32 firmware";
       setStatus(expectedType === "fpga" ? els.statusFpga : els.statusEsp32, `Selected file is not ${label}.`, "error");
@@ -10786,8 +11020,8 @@ ${line}`.slice(-12e3);
     els.progressFpga.hidden = false;
     updateFpgaProgress(0, 1);
     try {
-      const body = await file.arrayBuffer();
-      if (detectBinaryImageType(new Uint8Array(body)) !== "fpga") {
+      const body = await readFpgaFile(file);
+      if (detectBinaryImageType(body) !== "fpga") {
         setStatus(els.statusFpga, "Selected file is not a Gowin FPGA bitstream.", "error");
         return;
       }
@@ -10800,7 +11034,7 @@ ${line}`.slice(-12e3);
         await stopSerialListener();
         awaitingReconnect = false;
       } else {
-        await flashFpgaOverSerial(serialPort, reader, "flash", new Uint8Array(body), updateFpgaProgress);
+        await flashFpgaOverSerial(serialPort, reader, "flash", body, updateFpgaProgress);
         await resumeAppAfterFpga();
         await stopSerialListener();
         awaitingReconnect = false;
