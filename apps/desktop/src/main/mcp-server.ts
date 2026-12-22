@@ -42,6 +42,7 @@ import {
   type NodeSerialPortInfo,
 } from "./node-serial-adapter.js";
 import { registerBoardTools } from "./board-tools.js";
+import { registerCoreTools } from "./core-tools.js";
 import { wifiLogManager, type WifiLogManager } from "./wifi-log.js";
 
 const RETROCADE_VID = "303a";
@@ -931,6 +932,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
   );
 
   registerBoardTools(server, options.wifiLog ?? wifiLogManager);
+  registerCoreTools(server, { poster: createNodePoster() });
 
   return server;
 }
