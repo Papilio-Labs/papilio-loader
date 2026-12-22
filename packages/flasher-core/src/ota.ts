@@ -172,15 +172,20 @@ export async function romExistsOta(
 
 // POST /type {hide}: close FPGA-Companion's OSD so a following /rom-load can
 // insert the game (it saves but doesn't insert while the menu is open).
-export async function hideOsdOta(ip: string, port: number = OTA_PORT, timeoutMs = 3000): Promise<void> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    await fetch(`http://${ip}:${port}/type`, { method: "POST", body: "{hide}", signal: controller.signal });
-  } catch {
-    // older Companion without /type: nothing to do
-  } finally {
-    clearTimeout(timeout);
+// Right after a core switch Companion is busy mounting images for several seconds, so
+// give each try a long timeout and try again once.
+export async function hideOsdOta(ip: string, port: number = OTA_PORT, timeoutMs = 10000): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`http://${ip}:${port}/type`, { method: "POST", body: "{hide}", signal: controller.signal });
+      if (res.ok || res.status === 404) return; // 404: older Companion without /type
+    } catch {
+      // timed out or connection reset: try once more
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 }
 
