@@ -1,0 +1,127 @@
+// game-detect.ts — work out which Retrocade system a game file is for, from
+// its header where the format has one and from its extension and size where
+// it doesn't. Used when an owner drops a file on the Loader instead of
+// picking a system first. System ROMs (Kickstart, TOS, Mac ROM, 1541 DOS)
+// are recognised with identifyRom() and reported as BIOS, not games.
+import { CORE_CATALOG, type CoreCatalog, type CoreEntry, type GameType } from "./core-catalog.js";
+import { identifyRom, type Confidence, type RomIdentity } from "./rom-detect.js";
+
+export interface GameCandidate {
+  core: CoreEntry;
+  type: GameType;
+  confidence: Confidence;
+  /** Short reason, shown to the owner when they have to pick. */
+  reason: string;
+}
+
+export type GameIdentity =
+  | { kind: "game"; candidates: GameCandidate[] }
+  | { kind: "bios"; rom: RomIdentity }
+  | { kind: "unknown"; reason: string };
+
+const KB = 1024;
+const RANK: Record<Confidence, number> = { certain: 3, likely: 2, guess: 1 };
+
+function ascii(d: Uint8Array, start: number, len: number): string {
+  let s = "";
+  for (let i = start; i < Math.min(start + len, d.length); i++) s += String.fromCharCode(d[i]);
+  return s;
+}
+
+function extOf(fileName: string): string {
+  const base = fileName.split(/[\\/]/).pop() ?? fileName;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+}
+
+/** SNES internal header: checksum and its complement add up to 0xFFFF at 0x7FDC (LoROM) or 0xFFDC (HiROM). */
+export function snesHeaderOk(data: Uint8Array): boolean {
+  const body = data.length % (32 * KB) === 512 ? data.subarray(512) : data;
+  for (const base of [0x7fc0, 0xffc0]) {
+    if (body.length < base + 0x20) continue;
+    const complement = body[base + 0x1c] | (body[base + 0x1d] << 8);
+    const checksum = body[base + 0x1e] | (body[base + 0x1f] << 8);
+    if (((complement + checksum) & 0xffff) === 0xffff && checksum !== 0 && complement !== 0) return true;
+  }
+  return false;
+}
+
+const D64_SIZES = new Set([174848, 175531, 196608, 197376]);
+const ADF_SIZE = 901120;
+const NIB_SIZE = 232960;
+const MAC_FLOPPY_SIZES = new Set([400 * KB, 800 * KB]);
+
+interface Rule {
+  coreId: string;
+  confidence: Confidence;
+  reason: string;
+}
+
+/** Rules that look inside the file; each returns a match or nothing. */
+function contentRules(ext: string, data: Uint8Array): Rule[] {
+  const hits: Rule[] = [];
+  const size = data.length;
+  if (ascii(data, 0, 4) === "NES\x1a") hits.push({ coreId: "nes", confidence: "certain", reason: "iNES header" });
+  if (ascii(data, 0, 16) === "C64 CARTRIDGE   ") hits.push({ coreId: "c64", confidence: "certain", reason: "C64 cartridge header" });
+  if (ascii(data, 0, 8) === "GCR-1541") hits.push({ coreId: "c64", confidence: "certain", reason: "G64 disk header" });
+  if (ext === "d64" && D64_SIZES.has(size)) hits.push({ coreId: "c64", confidence: "certain", reason: "1541 disk image size" });
+  if ((ext === "sfc" || ext === "smc") && snesHeaderOk(data)) hits.push({ coreId: "snes", confidence: "certain", reason: "SNES cartridge header" });
+  if (ext === "adf" && size === ADF_SIZE) hits.push({ coreId: "amiga", confidence: "certain", reason: "Amiga floppy size" });
+  if (ext === "nib" && size === NIB_SIZE) hits.push({ coreId: "apple2", confidence: "certain", reason: "Apple II nibble disk size" });
+  if (ext === "dsk" && MAC_FLOPPY_SIZES.has(size)) hits.push({ coreId: "macplus", confidence: "certain", reason: "Mac 400/800 KB floppy size" });
+  return hits;
+}
+
+/**
+ * Which system a file is for. "game" lists every system that could take it,
+ * best first; the owner picks when the first two have the same confidence.
+ */
+export function identifyGame(fileName: string, data: Uint8Array, catalog: CoreCatalog = CORE_CATALOG): GameIdentity {
+  const ext = extOf(fileName);
+
+  // A system ROM recognised by its contents is never a game, whatever its name.
+  // 1541 DOS ROMs are matched by name only ("guess"), so those need a ROM-like extension too.
+  const rom = identifyRom(fileName, data);
+  if (rom && (rom.confidence !== "guess" || ext === "rom" || ext === "bin")) return { kind: "bios", rom };
+
+  if (ext === "zip") {
+    return { kind: "unknown", reason: "Arcade game zips aren't supported by the Loader yet." };
+  }
+
+  const found = new Map<string, GameCandidate>();
+  const add = (coreId: string, confidence: Confidence, reason: string) => {
+    const core = catalog.cores.find((c) => c.id === coreId);
+    if (!core) return;
+    const type = core.games.find((g) => g.ext.includes(ext)) ?? core.games[0];
+    const cur = found.get(coreId);
+    if (!cur || RANK[confidence] > RANK[cur.confidence]) found.set(coreId, { core, type, confidence, reason });
+  };
+
+  for (const hit of contentRules(ext, data)) add(hit.coreId, hit.confidence, hit.reason);
+
+  // Extension matches, narrowed by the sizes a type accepts.
+  for (const core of catalog.cores) {
+    for (const type of core.games) {
+      if (!type.ext.includes(ext)) continue;
+      if (type.sizes && !type.sizes.includes(data.length)) continue;
+      if (type.maxSize && data.length > type.maxSize) continue;
+      add(core.id, "likely", `.${ext} file`);
+    }
+  }
+
+  const candidates = [...found.values()].sort((a, b) => RANK[b.confidence] - RANK[a.confidence]);
+  if (!candidates.length) {
+    return { kind: "unknown", reason: ext ? `No Retrocade core takes .${ext} files.` : "The file has no extension, so its system can't be told." };
+  }
+  // A certain content match beats extension-only guesses for other systems.
+  if (candidates[0].confidence === "certain") {
+    return { kind: "game", candidates: candidates.filter((c) => c.confidence === "certain") };
+  }
+  return { kind: "game", candidates };
+}
+
+/** True when the owner has to choose: no candidate, or the best two are equally sure. */
+export function needsSystemChoice(id: GameIdentity): boolean {
+  if (id.kind !== "game") return false;
+  return id.candidates.length > 1 && id.candidates[0].confidence === id.candidates[1].confidence;
+}
