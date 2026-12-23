@@ -5416,6 +5416,21 @@ var cores_default = {
       preinstall: true
     },
     {
+      id: "pce",
+      name: "PC Engine / TurboGrafx-16",
+      repo: "Papilio-Retrocade/PCENano",
+      tagPattern: "-retrocade$",
+      assetPattern: "pce_retrocade\\.bin$",
+      companion: { coreId: 0, xmlName: "PCE" },
+      romDir: "pce",
+      games: [
+        { ext: ["pce", "sgx"], kind: "cartridge", label: "HuCard / SuperGrafx" }
+      ],
+      bios: [],
+      license: "GPL-3.0",
+      preinstall: true
+    },
+    {
       id: "nes",
       name: "Nintendo (NES)",
       repo: "Papilio-Retrocade/nestang",
