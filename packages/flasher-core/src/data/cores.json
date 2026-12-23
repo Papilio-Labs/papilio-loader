@@ -172,6 +172,35 @@
       "bios": [],
       "license": "GPL-3.0",
       "preinstall": true
+    },
+    {
+      "id": "arcade",
+      "name": "Arcade",
+      "repo": "Papilio-Retrocade/ArcadeNano",
+      "tagPattern": "^v0\\.([2-9]|[1-9][0-9]+)\\.[0-9]+$",
+      "assetPattern": "_retrocade\\.bin$",
+      "companion": { "coreId": 0, "xmlName": null },
+      "romDir": "arcade",
+      "games": [
+        { "ext": ["zip"], "kind": "arcade", "label": "MAME zip" }
+      ],
+      "bios": [],
+      "swapNote": "Each arcade game is its own core. The Loader builds the game's .rom from your MAME zip and saves it as /roms/arcade/<game>.rom; the core starts it from there.",
+      "arcade": {
+        "games": [
+        { "id": "pacman", "name": "Pac-Man", "xmlName": "Pac-Man", "assetPattern": "^pacman_retrocade\\.bin$" },
+        { "id": "galaga", "name": "Galaga", "xmlName": "Galaga", "assetPattern": "^galaga_retrocade\\.bin$" },
+        { "id": "galaxian", "name": "Galaxian", "xmlName": "Galaxian", "assetPattern": "^galaxian_retrocade\\.bin$" },
+        { "id": "invaders", "name": "Space Invaders", "xmlName": "Space Invaders", "assetPattern": "^invaders_retrocade\\.bin$" },
+        { "id": "centiped", "name": "Centipede", "xmlName": "Centipede", "assetPattern": "^centiped_retrocade\\.bin$" },
+        { "id": "scramble", "name": "Scramble", "xmlName": "Scramble", "assetPattern": "^scramble_retrocade\\.bin$" },
+        { "id": "amidar", "name": "Amidar", "xmlName": "Amidar", "assetPattern": "^amidar_retrocade\\.bin$" },
+        { "id": "frogger", "name": "Frogger", "xmlName": "Frogger", "assetPattern": "^frogger_retrocade\\.bin$" },
+        { "id": "scobra", "name": "Super Cobra", "xmlName": "Super Cobra", "assetPattern": "^scobra_retrocade\\.bin$" }
+        ]
+      },
+      "license": "GPL-3.0 (core sources; some parts non-commercial: see LICENSES.md in the repo)",
+      "preinstall": false
     }
   ]
 }

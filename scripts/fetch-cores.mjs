@@ -45,6 +45,24 @@ export function pickAsset(assets, assetPattern) {
   return { asset: pool[0], matches: matching.map((a) => a.name) };
 }
 
+/**
+ * What to download: one target per core, except the Arcade entry, which has one core file per game
+ * (manifest id "arcade:<game>"). Each game's file comes from the same ArcadeNano release.
+ */
+export function fetchTargets(catalog) {
+  const targets = [];
+  for (const core of catalog.cores) {
+    if (core.arcade) {
+      for (const g of core.arcade.games) {
+        targets.push({ ...core, id: `arcade:${g.id}`, assetPattern: g.assetPattern });
+      }
+    } else {
+      targets.push(core);
+    }
+  }
+  return targets;
+}
+
 function looksLikeGowinBin(bytes) {
   if (bytes.length < GOWIN_PREAMBLE + 2 || bytes.length > MAX_BITSTREAM) return false;
   for (let i = 0; i < GOWIN_PREAMBLE; i++) if (bytes[i] !== 0xff) return false;
@@ -65,17 +83,22 @@ async function main() {
 
   const results = [];
   const problems = [];
+  const releaseLists = new Map(); // one GitHub request per repo, even for the nine arcade games
   if (!listOnly) await mkdir(outDir, { recursive: true });
 
-  for (const core of catalog.cores) {
+  for (const core of fetchTargets(catalog)) {
     const fail = (reason) => {
       problems.push(`${core.id}: ${reason}`);
       results.push({ id: core.id, available: false, reason });
       console.warn(`  ${core.id}: ${reason}`);
     };
-    const resp = await fetch(`https://api.github.com/repos/${core.repo}/releases?per_page=30`, { headers });
-    if (!resp.ok) { fail(`release list returned HTTP ${resp.status}`); continue; }
-    const release = pickRelease(await resp.json(), core.tagPattern);
+    if (!releaseLists.has(core.repo)) {
+      const resp = await fetch(`https://api.github.com/repos/${core.repo}/releases?per_page=30`, { headers });
+      releaseLists.set(core.repo, resp.ok ? await resp.json() : resp.status);
+    }
+    const list = releaseLists.get(core.repo);
+    if (typeof list === "number") { fail(`release list returned HTTP ${list}`); continue; }
+    const release = pickRelease(list, core.tagPattern);
     if (!release) { fail(`no release tag matches /${core.tagPattern}/`); continue; }
     const { asset, matches } = pickAsset(release.assets ?? [], core.assetPattern);
     if (!asset) {

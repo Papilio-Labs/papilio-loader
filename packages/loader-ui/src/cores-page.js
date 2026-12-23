@@ -10,7 +10,13 @@
 import {
   CORE_CATALOG,
   OTA_PORT,
+  arcadeGames,
+  arcadeReleaseId,
   checkRunningCore,
+  identifyArcadeZips,
+  loadArcadeGame,
+  matchRunningArcadeGame,
+  readZip,
   createBrowserXhrPoster,
   fetchDeviceStatusText,
   findCore,
@@ -104,7 +110,13 @@ export function initCoresPage(options = {}) {
       const meta = doc.createElement("p");
       meta.className = "flash-step-desc";
       const exts = gameExtensions(core).map((e) => `.${e}`).join(" ");
-      meta.textContent = `${rel?.available ? `Core ${rel.release}` : "Core not available yet"} · Games: ${exts}`;
+      const arcade = arcadeGames(core);
+      if (arcade.length) {
+        const ready = arcade.filter((g) => releaseOf(arcadeReleaseId(g))?.available);
+        meta.textContent = `${ready.length} of ${arcade.length} games available: ${arcade.map((g) => g.name).join(", ")}. Drop the game's MAME zip (a set split over several zips: drop them all together; Galaga also needs namco51.zip and namco54.zip). The page builds /roms/arcade/<game>.rom and puts that game's core on the board first.`;
+      } else {
+        meta.textContent = `${rel?.available ? `Core ${rel.release}` : "Core not available yet"} · Games: ${exts}`;
+      }
 
       const bios = core.bios.filter((b) => b.required);
       const biosLine = doc.createElement("p");
@@ -130,16 +142,19 @@ export function initCoresPage(options = {}) {
       input.type = "file";
       input.accept = gameExtensions(core).map((e) => `.${e}`).join(",");
       input.hidden = true;
+      input.multiple = arcade.length > 0;
       pick.append(input, "Load a game");
       input.addEventListener("change", () => {
-        const file = input.files?.[0];
+        const files = [...(input.files ?? [])];
         input.value = "";
-        if (file) runLoad(core, file, state);
+        if (!files.length) return;
+        if (arcade.length) runLoadArcade(files, state); else runLoad(core, files[0], state);
       });
       const install = doc.createElement("button");
       install.className = "btn btn-outline";
       install.textContent = "Switch to this system";
       install.addEventListener("click", () => runInstall(core, state));
+      install.hidden = arcade.length > 0; // each arcade game is its own core: loading a game switches to it
       row.append(pick, install);
 
       const license = doc.createElement("p");
@@ -154,7 +169,8 @@ export function initCoresPage(options = {}) {
 
       card.append(h, meta, biosLine, row, state, license);
       els.cards.append(card);
-      cardEls.set(core.id, { card, state, install, pick, input, available: !!rel?.available });
+      cardEls.set(core.id, { card, state, install, pick, input,
+        available: arcade.length ? arcade.some((g) => releaseOf(arcadeReleaseId(g))?.available) : !!rel?.available });
     }
     updateButtons();
   }
@@ -188,7 +204,8 @@ export function initCoresPage(options = {}) {
         setStatus(els.boardStatus, "The board is in the bootloader. Loading a game starts FPGA-Companion again.");
       } else if (r) {
         running = matchRunningCore(r) ?? null;
-        setStatus(els.boardStatus, running ? `Running: ${running.name}${r.version ? ` (${r.version})` : ""}.` : `Running a core this page doesn't know (${r.name ?? `ID ${r.coreId}`}).`, "ok");
+        const arcadeRunning = matchRunningArcadeGame(r);
+        setStatus(els.boardStatus, running ? `Running: ${arcadeRunning ? `${arcadeRunning.game.name} (arcade)` : running.name}${r.version ? ` (${r.version})` : ""}.` : `Running a core this page doesn't know (${r.name ?? `ID ${r.coreId}`}).`, "ok");
       } else {
         running = findCore(lastWrittenFor(ip()) ?? "") ?? null;
         setStatus(els.boardStatus, running
@@ -274,6 +291,56 @@ export function initCoresPage(options = {}) {
     }
   }
 
+  /** Arcade: one or more MAME zips in, /roms/arcade/<game>.rom out. */
+  async function runLoadArcade(files, state, chosenGameId) {
+    if (busy) return;
+    const core = CORE_CATALOG.cores.find((c) => c.arcade);
+    if (!IPV4.test(ip())) { setStatus(state, "Enter the board's IP address at the top first.", "error"); return; }
+    busy = true; updateButtons();
+    try {
+      const zips = [];
+      for (const f of files) {
+        try { zips.push(readZip(new Uint8Array(await f.arrayBuffer()))); }
+        catch (err) { throw new Error(`${f.name}: ${err.message}`); }
+      }
+      const id = identifyArcadeZips(zips);
+      if (id.kind !== "game") throw new Error(id.kind === "unknown" ? id.reason : "That isn't a game.");
+      const options = id.candidates.filter((c) => c.arcade);
+      let pick = chosenGameId ? options.find((c) => c.arcade.game.id === chosenGameId) : undefined;
+      if (!pick && (options.length === 1 || options[0].confidence !== options[1].confidence)) pick = options[0];
+      if (!pick) {
+        setStatus(state, "These files fit more than one game. Which one?");
+        els.choice.replaceChildren();
+        for (const c of options) {
+          const b = doc.createElement("button");
+          b.className = "btn btn-outline";
+          b.textContent = c.arcade.game.name;
+          b.addEventListener("click", () => { els.choice.replaceChildren(); runLoadArcade(files, state, c.arcade.game.id); });
+          els.choice.append(b);
+        }
+        return;
+      }
+      const game = pick.arcade.game;
+      const result = await loadArcadeGame({
+        core, game, zips,
+        board: boardAccess(state),
+        lastWrittenId: lastWrittenFor(ip()),
+        confirmCoreSwitch: confirmSwitch,
+        onStatus: (t) => { setStatus(state, t); log(`${game.name}: ${t}`); },
+      });
+      for (const n of result.notes) log(`${game.name}: ${n}`);
+      setStatus(state, `${game.name} is loaded${result.coreInstalled ? " on its own new core" : ""}.${result.notes.length ? ` ${result.notes[0]}` : ""}`, "ok");
+      if (result.reply) log(`${game.name}: ${result.reply.trim()}`);
+    } catch (err) {
+      const msg = err instanceof LoadGameStopped ? err.message : `That didn't work: ${err.message}`;
+      setStatus(state, msg, err instanceof LoadGameStopped && err.reason === "cancelled" ? undefined : "error");
+      log(`Arcade: ${msg}`);
+    } finally {
+      busy = false;
+      await checkBoard();
+    }
+  }
+
   async function runInstall(core, state) {
     if (busy) return;
     busy = true; updateButtons();
@@ -293,8 +360,15 @@ export function initCoresPage(options = {}) {
   }
 
   // ---------------------------------------------------------------- drop
-  async function handleDropped(file) {
+  async function handleDropped(files) {
     els.choice.replaceChildren();
+    const file = files[0];
+    if (files.every((f) => /\.zip$/i.test(f.name))) {
+      const arcadeCore = CORE_CATALOG.cores.find((c) => c.arcade);
+      setStatus(els.dropStatus, `${files.map((f) => f.name).join(", ")}: arcade game zip.`);
+      await runLoadArcade(files, cardEls.get(arcadeCore.id).state);
+      return;
+    }
     const data = new Uint8Array(await file.arrayBuffer());
     const id = identifyGame(file.name, data);
     if (id.kind === "bios") {
@@ -325,13 +399,13 @@ export function initCoresPage(options = {}) {
   els.drop.addEventListener("drop", (e) => {
     e.preventDefault();
     els.drop.classList.remove("is-over");
-    const file = e.dataTransfer?.files?.[0];
-    if (file) handleDropped(file);
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length) handleDropped(files);
   });
   els.dropInput.addEventListener("change", () => {
-    const file = els.dropInput.files?.[0];
+    const files = [...(els.dropInput.files ?? [])];
     els.dropInput.value = "";
-    if (file) handleDropped(file);
+    if (files.length) handleDropped(files);
   });
 
   els.ip.addEventListener("input", updateButtons);

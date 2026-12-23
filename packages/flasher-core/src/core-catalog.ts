@@ -7,8 +7,10 @@
 // Owners supply every game and system ROM: the catalog names file types,
 // flash slots and SD file names, never ROM contents.
 import catalogJson from "./data/cores.json";
+import recipesJson from "./data/arcade-recipes.json";
+import type { ArcadeRecipe } from "./arcade-rom.js";
 
-export type GameKind = "floppy" | "harddisk" | "cartridge" | "program" | "tape";
+export type GameKind = "floppy" | "harddisk" | "cartridge" | "program" | "tape" | "arcade";
 export type BiosStore = "flash" | "sd" | "sd-or-flash";
 
 export interface GameType {
@@ -32,6 +34,17 @@ export interface BiosNeed {
   note?: string;
 }
 
+/** One game of the Arcade entry: each has its own core file (bitstream) and its own ROM recipe. */
+export interface ArcadeGameEntry {
+  /** MAME short name; also the recipe key and the .rom file name stem (/roms/arcade/<id>.rom). */
+  id: string;
+  name: string;
+  /** Name in the core's menu XML, as FPGA-Companion reports it on the status page. */
+  xmlName: string;
+  /** Regular expression the game's core file in the ArcadeNano release must match. */
+  assetPattern: string;
+}
+
 export interface CoreEntry {
   id: string;
   name: string;
@@ -46,6 +59,8 @@ export interface CoreEntry {
   bios: BiosNeed[];
   /** Shown after a game is loaded into a core that was already running, e.g. a reset the core needs to see a new disk. */
   swapNote?: string;
+  /** Present on the Arcade entry: one core file and one ROM recipe per game. */
+  arcade?: { games: ArcadeGameEntry[] };
   license: string;
   /** May go on boards that are sold. False means download only. */
   preinstall: boolean;
@@ -93,6 +108,56 @@ export function gameExtensions(core: CoreEntry): string[] {
   return [...new Set(core.games.flatMap((g) => g.ext.map((e) => e.toLowerCase())))];
 }
 
+// ---------------------------------------------------------------------------
+// Arcade: one catalog entry, one core file and one recipe per game
+// ---------------------------------------------------------------------------
+
+export const ARCADE_RECIPES = recipesJson as unknown as Record<string, ArcadeRecipe>;
+
+export function arcadeGames(core: CoreEntry): ArcadeGameEntry[] {
+  return core.arcade?.games ?? [];
+}
+
+export function findArcadeGame(core: CoreEntry, id: string): ArcadeGameEntry | undefined {
+  return arcadeGames(core).find((g) => g.id === id);
+}
+
+export function arcadeRecipe(game: ArcadeGameEntry): ArcadeRecipe {
+  const r = ARCADE_RECIPES[game.id];
+  if (!r) throw new Error(`No ROM recipe for ${game.name}.`);
+  return r;
+}
+
+/** Key of a game's core file in cores-manifest.json. */
+export function arcadeReleaseId(game: ArcadeGameEntry): string {
+  return `arcade:${game.id}`;
+}
+
+/**
+ * The Arcade entry seen as the single core one game needs: same repo and tag rule,
+ * but the game's own file pattern and menu name. Used wherever a core is downloaded or matched.
+ */
+export function arcadeGameCore(core: CoreEntry, game: ArcadeGameEntry): CoreEntry {
+  return { ...core, id: arcadeReleaseId(game), name: game.name, assetPattern: game.assetPattern, companion: { coreId: 0, xmlName: game.xmlName }, arcade: undefined };
+}
+
+/** Which arcade game FPGA-Companion says is running (by its menu XML name), if any. */
+export function matchRunningArcadeGame(running: RunningCore, catalog: CoreCatalog = CORE_CATALOG): { core: CoreEntry; game: ArcadeGameEntry } | undefined {
+  if (!running.name) return undefined;
+  for (const core of catalog.cores) {
+    const game = arcadeGames(core).find((g) => g.xmlName.toLowerCase() === running.name!.toLowerCase());
+    if (game) return { core, game };
+  }
+  return undefined;
+}
+
+/** Is `game` the one running, from Companion's status text? */
+export function checkRunningArcadeGame(statusText: string, game: ArcadeGameEntry): "running" | "other" | "unknown" {
+  const running = parseRunningCore(statusText);
+  if (!running) return "unknown";
+  return running.name?.toLowerCase() === game.xmlName.toLowerCase() ? "running" : "other";
+}
+
 /** Check catalog entries for mistakes a hand edit could make. Returns problems, empty when fine. */
 export function validateCatalog(catalog: CoreCatalog): string[] {
   const problems: string[] = [];
@@ -112,6 +177,15 @@ export function validateCatalog(catalog: CoreCatalog): string[] {
     if (!c.games.length) problems.push(`${c.id}: no game types`);
     for (const g of c.games) {
       for (const e of g.ext) if (!/^[a-z0-9]+$/.test(e)) problems.push(`${c.id}: extension ${e} must be lower case, no dot`);
+    }
+    const xmlNames = new Set<string>();
+    for (const g of arcadeGames(c)) {
+      if (!/^[a-z0-9]+$/.test(g.id)) problems.push(`${c.id}: arcade game id ${g.id} must be lower case letters and digits`);
+      if (!ARCADE_RECIPES[g.id]) problems.push(`${c.id}: arcade game ${g.id} has no recipe`);
+      else if (ARCADE_RECIPES[g.id].rom_file !== `${g.id}.rom`) problems.push(`${c.id}: recipe ${g.id} writes ${ARCADE_RECIPES[g.id].rom_file}, not ${g.id}.rom`);
+      if (xmlNames.has(g.xmlName.toLowerCase())) problems.push(`${c.id}: menu name ${g.xmlName} is used twice`);
+      xmlNames.add(g.xmlName.toLowerCase());
+      try { new RegExp(g.assetPattern); } catch { problems.push(`${c.id}: bad pattern ${g.assetPattern}`); }
     }
     for (const b of c.bios) {
       if (b.store !== "flash" && !b.sdFile) problems.push(`${c.id}: BIOS ${b.slot} reads the SD card but names no sdFile`);
@@ -167,6 +241,8 @@ export function parseCompanionFeatures(statusText: string): string[] {
  */
 export function matchRunningCore(running: RunningCore, catalog: CoreCatalog = CORE_CATALOG): CoreEntry | undefined {
   if (running.name) {
+    const arcade = matchRunningArcadeGame(running, catalog);
+    if (arcade) return arcade.core;
     const byName = catalog.cores.find((c) => c.companion.xmlName?.toLowerCase() === running.name!.toLowerCase());
     if (byName) return byName;
   }

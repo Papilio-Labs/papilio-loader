@@ -3,7 +3,8 @@
 // it doesn't. Used when an owner drops a file on the Loader instead of
 // picking a system first. System ROMs (Kickstart, TOS, Mac ROM, 1541 DOS)
 // are recognised with identifyRom() and reported as BIOS, not games.
-import { CORE_CATALOG, type CoreCatalog, type CoreEntry, type GameType } from "./core-catalog.js";
+import { ARCADE_RECIPES, CORE_CATALOG, arcadeGames, type ArcadeGameEntry, type CoreCatalog, type CoreEntry, type GameType } from "./core-catalog.js";
+import { matchRecipes, readZip, type RecipeMatch, type ZipFile } from "./arcade-rom.js";
 import { identifyRom, type Confidence, type RomIdentity } from "./rom-detect.js";
 
 export interface GameCandidate {
@@ -12,6 +13,8 @@ export interface GameCandidate {
   confidence: Confidence;
   /** Short reason, shown to the owner when they have to pick. */
   reason: string;
+  /** Set for arcade zips: which game, and how much of its ROM set the zip(s) cover. */
+  arcade?: { game: ArcadeGameEntry; match: RecipeMatch };
 }
 
 export type GameIdentity =
@@ -96,7 +99,9 @@ export function identifyGame(fileName: string, data: Uint8Array, catalog: CoreCa
   }
 
   if (ext === "zip") {
-    return { kind: "unknown", reason: "Arcade game zips aren't supported by the Loader yet." };
+    let zip: ZipFile;
+    try { zip = readZip(data); } catch (err) { return { kind: "unknown", reason: `${fileName}: ${err instanceof Error ? err.message : err}` }; }
+    return identifyArcadeZips([zip], catalog);
   }
 
   const found = new Map<string, GameCandidate>();
@@ -147,4 +152,31 @@ export function needsSystemChoice(id: GameIdentity): boolean {
   if (id.kind !== "game") return false;
   if (id.candidates[0].confidence === "guess") return true;
   return id.candidates.length > 1 && id.candidates[0].confidence === id.candidates[1].confidence;
+}
+
+/**
+ * Which arcade game(s) one or more MAME zips are for. Looks only at the CRC32 values in the
+ * zips' file lists, so nothing is unpacked. A set can be spread over several zips (Galaga's
+ * namco51 and namco54), so the owner may give all of them together.
+ */
+export function identifyArcadeZips(zips: ZipFile[], catalog: CoreCatalog = CORE_CATALOG): GameIdentity {
+  const core = catalog.cores.find((c) => c.arcade);
+  if (!core) return { kind: "unknown", reason: "This Loader has no arcade cores." };
+  const games = arcadeGames(core);
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const matches = matchRecipes(games.map((g) => ARCADE_RECIPES[g.id]).filter(Boolean), zips);
+  if (!matches.length) {
+    return { kind: "unknown", reason: "None of the files in this zip belong to an arcade game the Retrocade cores can run (checked by CRC32, so zip and file names don't matter). A different MAME version of the set may have other files." };
+  }
+  const type = core.games[0];
+  const candidates: GameCandidate[] = matches.map((m) => {
+    const game = byId.get(m.recipe.rom_file.replace(/\.rom$/, ""))!;
+    const confidence: Confidence = m.missing.length === 0 ? "certain" : m.found * 2 >= m.needed ? "likely" : "guess";
+    const reason = m.missing.length === 0
+      ? `${game.name}: all ${m.needed} ROM files found`
+      : `${game.name}: ${m.found} of ${m.needed} ROM files found (missing ${m.missing.join(", ")})`;
+    return { core, type, confidence, reason, arcade: { game, match: m } };
+  });
+  const complete = candidates.filter((c) => c.confidence === "certain");
+  return { kind: "game", candidates: complete.length ? complete : candidates };
 }

@@ -14,6 +14,7 @@ export * from "./lifecycle.js";
 export * from "./gowin-fs.js";
 export * from "./system-roms.js";
 export * from "./rom-detect.js";
+export * from "./arcade-rom.js";
 export * from "./core-catalog.js";
 export * from "./game-detect.js";
 export * from "./game-load.js";

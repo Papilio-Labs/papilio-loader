@@ -4878,6 +4878,12 @@ var CRC_TABLE = (() => {
   }
   return table;
 })();
+function crc322(data, start = 0) {
+  let crc = ~start >>> 0;
+  for (let i = 0; i < data.length; i++)
+    crc = CRC_TABLE[(crc ^ data[i]) & 255] ^ crc >>> 8;
+  return ~crc >>> 0;
+}
 
 // ../../packages/flasher-core/dist/device-status.js
 var LOADER_MARKER = "Papilio ESP Bootloader";
@@ -5269,6 +5275,170 @@ function identifyRom(fileName, data) {
   return null;
 }
 
+// ../../packages/flasher-core/dist/arcade-rom.js
+var u162 = (d, o) => d[o] | d[o + 1] << 8;
+var u32 = (d, o) => (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0;
+function readZip(data) {
+  const min = Math.max(0, data.length - 22 - 65535);
+  let eocd = -1;
+  for (let i = data.length - 22; i >= min; i--) {
+    if (u32(data, i) === 101010256) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0)
+    throw new Error("This isn't a zip file.");
+  const count = u162(data, eocd + 10);
+  const cdSize = u32(data, eocd + 12);
+  const cdOffset = u32(data, eocd + 16);
+  if (count === 65535 || cdOffset === 4294967295 || cdSize === 4294967295)
+    throw new Error("Zip64 files aren't supported.");
+  if (cdOffset + cdSize > data.length)
+    throw new Error("The zip file is cut short.");
+  const entries = [];
+  let p = cdOffset;
+  for (let i = 0; i < count; i++) {
+    if (p + 46 > data.length || u32(data, p) !== 33639248)
+      throw new Error("The zip's file list is damaged.");
+    const nameLen = u162(data, p + 28);
+    const extraLen = u162(data, p + 30);
+    const commentLen = u162(data, p + 32);
+    const name = new TextDecoder("utf-8").decode(data.subarray(p + 46, p + 46 + nameLen));
+    if (!name.endsWith("/")) {
+      entries.push({
+        name,
+        method: u162(data, p + 10),
+        crc32: u32(data, p + 16),
+        compressedSize: u32(data, p + 20),
+        size: u32(data, p + 24),
+        localOffset: u32(data, p + 42)
+      });
+    }
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return { data, entries };
+}
+async function zipEntryData(zip, entry) {
+  const d = zip.data;
+  if (u32(d, entry.localOffset) !== 67324752)
+    throw new Error(`${entry.name}: the zip's local header is damaged.`);
+  const start = entry.localOffset + 30 + u162(d, entry.localOffset + 26) + u162(d, entry.localOffset + 28);
+  const raw = d.subarray(start, start + entry.compressedSize);
+  let out;
+  if (entry.method === 0) {
+    out = raw;
+  } else if (entry.method === 8) {
+    const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    out = new Uint8Array(await new Response(stream).arrayBuffer());
+  } else {
+    throw new Error(`${entry.name}: zip compression method ${entry.method} isn't supported (use a normal MAME zip).`);
+  }
+  if (out.length !== entry.size)
+    throw new Error(`${entry.name}: the zip entry is ${out.length} bytes, expected ${entry.size}.`);
+  if (crc322(out) !== entry.crc32)
+    throw new Error(`${entry.name}: the zip entry is damaged (CRC32 mismatch).`);
+  return out;
+}
+var hex8 = (n) => n.toString(16).padStart(8, "0");
+function hexBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++)
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+var partsOf = (r) => r.items.filter((i) => i.type === "part");
+var crcsOf = (p) => [p.crc32.toLowerCase(), ...(p.alt ?? []).map((c) => c.toLowerCase())];
+function indexZips(zips) {
+  const map = /* @__PURE__ */ new Map();
+  for (const zip of zips)
+    for (const entry of zip.entries)
+      if (entry.size > 0 && !map.has(hex8(entry.crc32)))
+        map.set(hex8(entry.crc32), { zip, entry });
+  return map;
+}
+function matchRecipe(recipe, zips) {
+  const idx = indexZips(zips);
+  const seen = /* @__PURE__ */ new Set();
+  const missing = [];
+  let found = 0;
+  for (const p of partsOf(recipe)) {
+    const key = p.crc32.toLowerCase();
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    const hit = crcsOf(p).map((c) => idx.get(c)).find((h) => h && h.entry.size === p.size);
+    if (hit)
+      found++;
+    else
+      missing.push(p.name);
+  }
+  return { recipe, found, needed: seen.size, missing };
+}
+function matchRecipes(recipes, zips) {
+  return recipes.map((r) => matchRecipe(r, zips)).filter((m) => m.found > 0).sort((a, b) => b.found / b.needed - a.found / a.needed || b.found - a.found);
+}
+function missingPartsMessage(match) {
+  const zips = match.recipe.mame_zips.map((z) => `${z}.zip`).join(", ");
+  return `${match.recipe.title}: ${match.missing.length} of ${match.needed} ROM files are missing (${match.missing.join(", ")}). The set is ${zips}; add the ones you haven't dropped.`;
+}
+async function buildArcadeRom(recipe, zips) {
+  const match = matchRecipe(recipe, zips);
+  if (match.missing.length)
+    throw new Error(missingPartsMessage(match));
+  const idx = indexZips(zips);
+  const cache = /* @__PURE__ */ new Map();
+  const chunks = [];
+  let total = 0;
+  const push = (b) => {
+    chunks.push(b);
+    total += b.length;
+  };
+  for (const item of recipe.items) {
+    const rep = item.repeat ?? 1;
+    if (item.type === "part") {
+      const key = item.crc32.toLowerCase();
+      let data = cache.get(key);
+      if (!data) {
+        const hit = crcsOf(item).map((c) => idx.get(c)).find((h) => h && h.entry.size === item.size);
+        data = await zipEntryData(hit.zip, hit.entry);
+        cache.set(key, data);
+      }
+      for (let i = 0; i < rep; i++)
+        push(data);
+    } else if (item.type === "literal") {
+      const b = hexBytes(item.hex);
+      for (let i = 0; i < rep; i++)
+        push(b);
+    } else {
+      push(new Uint8Array(item.size).fill(item.value ?? 0));
+    }
+  }
+  const stream = new Uint8Array(total);
+  let o = 0;
+  for (const c of chunks) {
+    stream.set(c, o);
+    o += c.length;
+  }
+  for (const p of recipe.patches ?? []) {
+    const b = hexBytes(p.hex);
+    if (p.offset + b.length > stream.length)
+      throw new Error(`${recipe.title}: a patch at ${p.offset} lies outside the ROM data.`);
+    stream.set(b, p.offset);
+  }
+  let out = stream;
+  if (recipe.variant_byte) {
+    if (stream.length > recipe.variant_byte.offset)
+      throw new Error(`${recipe.title}: the ROM data runs into the variant byte.`);
+    out = new Uint8Array(recipe.variant_byte.offset + 1);
+    out.set(stream);
+    out[recipe.variant_byte.offset] = recipe.variant_byte.value;
+  }
+  if (out.length !== recipe.size)
+    throw new Error(`${recipe.title}: built ${out.length} bytes, the recipe says ${recipe.size}.`);
+  return out;
+}
+
 // ../../packages/flasher-core/dist/data/cores.json
 var cores_default = {
   schema: 1,
@@ -5444,8 +5614,1631 @@ var cores_default = {
       bios: [],
       license: "GPL-3.0",
       preinstall: true
+    },
+    {
+      id: "arcade",
+      name: "Arcade",
+      repo: "Papilio-Retrocade/ArcadeNano",
+      tagPattern: "^v0\\.([2-9]|[1-9][0-9]+)\\.[0-9]+$",
+      assetPattern: "_retrocade\\.bin$",
+      companion: { coreId: 0, xmlName: null },
+      romDir: "arcade",
+      games: [
+        { ext: ["zip"], kind: "arcade", label: "MAME zip" }
+      ],
+      bios: [],
+      swapNote: "Each arcade game is its own core. The Loader builds the game's .rom from your MAME zip and saves it as /roms/arcade/<game>.rom; the core starts it from there.",
+      arcade: {
+        games: [
+          { id: "pacman", name: "Pac-Man", xmlName: "Pac-Man", assetPattern: "^pacman_retrocade\\.bin$" },
+          { id: "galaga", name: "Galaga", xmlName: "Galaga", assetPattern: "^galaga_retrocade\\.bin$" },
+          { id: "galaxian", name: "Galaxian", xmlName: "Galaxian", assetPattern: "^galaxian_retrocade\\.bin$" },
+          { id: "invaders", name: "Space Invaders", xmlName: "Space Invaders", assetPattern: "^invaders_retrocade\\.bin$" },
+          { id: "centiped", name: "Centipede", xmlName: "Centipede", assetPattern: "^centiped_retrocade\\.bin$" },
+          { id: "scramble", name: "Scramble", xmlName: "Scramble", assetPattern: "^scramble_retrocade\\.bin$" },
+          { id: "amidar", name: "Amidar", xmlName: "Amidar", assetPattern: "^amidar_retrocade\\.bin$" },
+          { id: "frogger", name: "Frogger", xmlName: "Frogger", assetPattern: "^frogger_retrocade\\.bin$" },
+          { id: "scobra", name: "Super Cobra", xmlName: "Super Cobra", assetPattern: "^scobra_retrocade\\.bin$" }
+        ]
+      },
+      license: "GPL-3.0 (core sources; some parts non-commercial: see LICENSES.md in the repo)",
+      preinstall: false
     }
   ]
+};
+
+// ../../packages/flasher-core/dist/data/arcade-recipes.json
+var arcade_recipes_default = {
+  centiped: {
+    recipe_version: 1,
+    game: "centiped",
+    title: "Centipede",
+    rom_file: "centiped.rom",
+    size: 12544,
+    mame_zips: [
+      "centiped"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "136001-407.d1",
+        crc32: "c4d995eb",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "136001-408.e1",
+        crc32: "bcdebe1b",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "136001-409.fh1",
+        crc32: "66d7b04a",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "136001-410.j1",
+        crc32: "33ce4640",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "136001-211.f7",
+        crc32: "880acfb9",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "136001-212.hj7",
+        crc32: "b1397029",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "136001-213.p4",
+        crc32: "6fa3093a",
+        size: 256,
+        repeat: 1
+      }
+    ],
+    alternates: [],
+    notes: "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+  },
+  galaga: {
+    recipe_version: 1,
+    game: "galaga",
+    title: "Galaga",
+    rom_file: "galaga.rom",
+    size: 43008,
+    mame_zips: [
+      "galaga",
+      "namco51",
+      "namco54"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "3200a",
+        crc32: "3ef0b053",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "3300b",
+        crc32: "1b280831",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "3400c",
+        crc32: "16233d33",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "3500d",
+        crc32: "0aaf5c23",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "3600e",
+        crc32: "bc556e76",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "3700g",
+        crc32: "b07f0aa4",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2800l",
+        crc32: "ad447c80",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2700k",
+        crc32: "dd6f1afc",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2600j",
+        crc32: "58b2f47c",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2600j",
+        crc32: "58b2f47c",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "51xx",
+        crc32: "c2f57ef8",
+        size: 1024,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "54xx",
+        crc32: "ee7357e0",
+        size: 1024,
+        repeat: 1
+      }
+    ],
+    alternates: [],
+    notes: 'Midway set 1 (MRA "Galaga (Midway, Set 1)"). Namco 51xx/54xx MCU ROMs come from the namco51 and namco54 zips. No other set verified on the board.'
+  },
+  galaxian: {
+    recipe_version: 1,
+    game: "galaxian",
+    title: "Galaxian",
+    rom_file: "galaxian.rom",
+    size: 24608,
+    mame_zips: [
+      "galaxian"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "galmidw.u",
+        crc32: "745e2d61",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "galmidw.v",
+        crc32: "9c999a40",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "galmidw.w",
+        crc32: "b5894925",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "galmidw.y",
+        crc32: "6b3ca10b",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "7l",
+        crc32: "1b933207",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "7l",
+        crc32: "1b933207",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "7l",
+        crc32: "1b933207",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "7l",
+        crc32: "1b933207",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "1h.bin",
+        crc32: "39fb43a4",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "1h.bin",
+        crc32: "39fb43a4",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "1k.bin",
+        crc32: "7e3f56a2",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "1k.bin",
+        crc32: "7e3f56a2",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "6l.bpr",
+        crc32: "c3ac9467",
+        size: 32,
+        repeat: 1
+      }
+    ],
+    alternates: [],
+    notes: "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+  },
+  invaders: {
+    recipe_version: 1,
+    game: "invaders",
+    title: "Space Invaders",
+    rom_file: "invaders.rom",
+    size: 18433,
+    mame_zips: [
+      "invaders"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "invaders.h",
+        crc32: "734f5ad8",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "invaders.g",
+        crc32: "6bfaca4a",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "invaders.f",
+        crc32: "0ccead96",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "invaders.e",
+        crc32: "14e538b0",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "fill",
+        size: 8192,
+        value: 0
+      },
+      {
+        type: "literal",
+        hex: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707",
+        repeat: 1,
+        comment: "colour overlay map from the MiSTer MRA (2 KB)"
+      },
+      {
+        type: "fill",
+        size: 1,
+        value: 0,
+        comment: "mod byte 0 = Space Invaders"
+      }
+    ],
+    alternates: [],
+    notes: "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+  },
+  pacman: {
+    recipe_version: 1,
+    game: "pacman",
+    title: "Pac-Man",
+    rom_file: "pacman.rom",
+    size: 25376,
+    mame_zips: [
+      "pacman"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "pacman.6e",
+        crc32: "c1e6ab10",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "pacman.6f",
+        crc32: "1a6fb2d4",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "pacman.6h",
+        crc32: "bcdd1beb",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "pacman.6j",
+        crc32: "817d94e3",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "pacman.5e",
+        crc32: "0c944964",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "pacman.5f",
+        crc32: "958fedf9",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "82s123.7f",
+        crc32: "2fc650bd",
+        size: 32,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "82s126.4a",
+        crc32: "3eb3a8e4",
+        size: 256,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "82s126.1m",
+        crc32: "a9cc86bf",
+        size: 256,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "82s126.3m",
+        crc32: "77245b66",
+        size: 256,
+        repeat: 1
+      }
+    ],
+    alternates: [],
+    notes: "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+  },
+  amidar: {
+    recipe_version: 1,
+    game: "amidar",
+    title: "Amidar",
+    rom_file: "amidar.rom",
+    size: 65536,
+    mame_zips: [
+      "amidar",
+      "amidars"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "am2d",
+        crc32: "24b79547",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2e",
+        crc32: "4c64161e",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2f",
+        crc32: "b3987a72",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2h",
+        crc32: "29873461",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2j",
+        crc32: "0fdd54d8",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2l",
+        crc32: "5382f7ed",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2m",
+        crc32: "1d7109e9",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2p",
+        crc32: "c9163ac6",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2d",
+        crc32: "24b79547",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2e",
+        crc32: "4c64161e",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2f",
+        crc32: "b3987a72",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2h",
+        crc32: "29873461",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2j",
+        crc32: "0fdd54d8",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2l",
+        crc32: "5382f7ed",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2m",
+        crc32: "1d7109e9",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "am2p",
+        crc32: "c9163ac6",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "amidarus.5c",
+        crc32: "8ca7b750",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "amidarus.5d",
+        crc32: "9b5bdc0a",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2716.a5",
+        crc32: "3029f94f",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "2716.a6",
+        crc32: "2082ad0a",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "amidar.clr",
+        crc32: "f940dcc3",
+        size: 32,
+        repeat: 1
+      }
+    ],
+    variant_byte: {
+      offset: 65535,
+      value: 1
+    },
+    alternates: [],
+    notes: 'From MiSTer MRA "Amidar (Scramble).mra". Variant byte at 0xFFFF = core mod (1). Patches applied after the parts. alternates empty: no other set verified on the board.'
+  },
+  frogger: {
+    recipe_version: 1,
+    game: "frogger",
+    title: "Frogger",
+    rom_file: "frogger.rom",
+    size: 65536,
+    mame_zips: [
+      "frogger",
+      "froggers2"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "frogger.26",
+        crc32: "597696d6",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "frogger.27",
+        crc32: "b6e6fcc3",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "frsm3.7",
+        crc32: "aca22ae0",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-1015.ic8",
+        crc32: "bf293a02",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "frogger.26",
+        crc32: "597696d6",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "frogger.27",
+        crc32: "b6e6fcc3",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "frsm3.7",
+        crc32: "aca22ae0",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-1015.ic8",
+        crc32: "bf293a02",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-608.ic32",
+        crc32: "e8ab0256",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-609.ic33",
+        crc32: "7380a48f",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-610.ic34",
+        crc32: "31d7eb27",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-610.ic34",
+        crc32: "31d7eb27",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr-606.ic102",
+        crc32: "f524ee30",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "epr-607.ic101",
+        crc32: "05f7d883",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "pr-91.6l",
+        crc32: "413703bf",
+        size: 32,
+        repeat: 1
+      }
+    ],
+    patches: [
+      {
+        offset: 4630,
+        hex: "40"
+      },
+      {
+        offset: 4638,
+        hex: "23"
+      },
+      {
+        offset: 4646,
+        hex: "60"
+      },
+      {
+        offset: 4654,
+        hex: "30"
+      },
+      {
+        offset: 4662,
+        hex: "33"
+      },
+      {
+        offset: 4765,
+        hex: "06"
+      },
+      {
+        offset: 4841,
+        hex: "c3"
+      },
+      {
+        offset: 4842,
+        hex: "eb"
+      },
+      {
+        offset: 4843,
+        hex: "2f"
+      },
+      {
+        offset: 4920,
+        hex: "40"
+      },
+      {
+        offset: 4928,
+        hex: "23"
+      },
+      {
+        offset: 4936,
+        hex: "60"
+      },
+      {
+        offset: 4944,
+        hex: "30"
+      },
+      {
+        offset: 4952,
+        hex: "33"
+      },
+      {
+        offset: 7140,
+        hex: "c3"
+      },
+      {
+        offset: 7141,
+        hex: "d8"
+      },
+      {
+        offset: 7142,
+        hex: "2f"
+      },
+      {
+        offset: 7243,
+        hex: "df"
+      },
+      {
+        offset: 7280,
+        hex: "cd"
+      },
+      {
+        offset: 7281,
+        hex: "c9"
+      },
+      {
+        offset: 7282,
+        hex: "2d"
+      },
+      {
+        offset: 7338,
+        hex: "12"
+      },
+      {
+        offset: 7375,
+        hex: "cd"
+      },
+      {
+        offset: 7376,
+        hex: "df"
+      },
+      {
+        offset: 7377,
+        hex: "2d"
+      },
+      {
+        offset: 7549,
+        hex: "97"
+      },
+      {
+        offset: 7557,
+        hex: "97"
+      },
+      {
+        offset: 7568,
+        hex: "cd"
+      },
+      {
+        offset: 7569,
+        hex: "d1"
+      },
+      {
+        offset: 7570,
+        hex: "2f"
+      },
+      {
+        offset: 7571,
+        hex: "00"
+      },
+      {
+        offset: 7572,
+        hex: "00"
+      },
+      {
+        offset: 7576,
+        hex: "97"
+      },
+      {
+        offset: 7649,
+        hex: "cd"
+      },
+      {
+        offset: 7650,
+        hex: "d1"
+      },
+      {
+        offset: 7651,
+        hex: "2f"
+      },
+      {
+        offset: 7652,
+        hex: "00"
+      },
+      {
+        offset: 7653,
+        hex: "00"
+      },
+      {
+        offset: 7657,
+        hex: "97"
+      },
+      {
+        offset: 7730,
+        hex: "cd"
+      },
+      {
+        offset: 7731,
+        hex: "d1"
+      },
+      {
+        offset: 7732,
+        hex: "2f"
+      },
+      {
+        offset: 7733,
+        hex: "00"
+      },
+      {
+        offset: 7734,
+        hex: "00"
+      },
+      {
+        offset: 7738,
+        hex: "97"
+      },
+      {
+        offset: 7811,
+        hex: "cd"
+      },
+      {
+        offset: 7812,
+        hex: "d1"
+      },
+      {
+        offset: 7813,
+        hex: "2f"
+      },
+      {
+        offset: 7814,
+        hex: "00"
+      },
+      {
+        offset: 7815,
+        hex: "00"
+      },
+      {
+        offset: 7819,
+        hex: "97"
+      },
+      {
+        offset: 7892,
+        hex: "cd"
+      },
+      {
+        offset: 7893,
+        hex: "d1"
+      },
+      {
+        offset: 7894,
+        hex: "2f"
+      },
+      {
+        offset: 7895,
+        hex: "00"
+      },
+      {
+        offset: 7896,
+        hex: "00"
+      },
+      {
+        offset: 7900,
+        hex: "97"
+      },
+      {
+        offset: 11721,
+        hex: "c5"
+      },
+      {
+        offset: 11722,
+        hex: "3a"
+      },
+      {
+        offset: 11723,
+        hex: "58"
+      },
+      {
+        offset: 11724,
+        hex: "82"
+      },
+      {
+        offset: 11725,
+        hex: "47"
+      },
+      {
+        offset: 11726,
+        hex: "3a"
+      },
+      {
+        offset: 11727,
+        hex: "44"
+      },
+      {
+        offset: 11728,
+        hex: "80"
+      },
+      {
+        offset: 11729,
+        hex: "fe"
+      },
+      {
+        offset: 11730,
+        hex: "d1"
+      },
+      {
+        offset: 11731,
+        hex: "38"
+      },
+      {
+        offset: 11732,
+        hex: "07"
+      },
+      {
+        offset: 11733,
+        hex: "47"
+      },
+      {
+        offset: 11734,
+        hex: "3e"
+      },
+      {
+        offset: 11735,
+        hex: "e2"
+      },
+      {
+        offset: 11736,
+        hex: "90"
+      },
+      {
+        offset: 11737,
+        hex: "cb"
+      },
+      {
+        offset: 11738,
+        hex: "1f"
+      },
+      {
+        offset: 11739,
+        hex: "47"
+      },
+      {
+        offset: 11740,
+        hex: "78"
+      },
+      {
+        offset: 11741,
+        hex: "c1"
+      },
+      {
+        offset: 11742,
+        hex: "c9"
+      },
+      {
+        offset: 11743,
+        hex: "c5"
+      },
+      {
+        offset: 11744,
+        hex: "3a"
+      },
+      {
+        offset: 11745,
+        hex: "59"
+      },
+      {
+        offset: 11746,
+        hex: "82"
+      },
+      {
+        offset: 11747,
+        hex: "47"
+      },
+      {
+        offset: 11748,
+        hex: "3a"
+      },
+      {
+        offset: 11749,
+        hex: "44"
+      },
+      {
+        offset: 11750,
+        hex: "80"
+      },
+      {
+        offset: 11751,
+        hex: "fe"
+      },
+      {
+        offset: 11752,
+        hex: "20"
+      },
+      {
+        offset: 11753,
+        hex: "30"
+      },
+      {
+        offset: 11754,
+        hex: "05"
+      },
+      {
+        offset: 11755,
+        hex: "d6"
+      },
+      {
+        offset: 11756,
+        hex: "0e"
+      },
+      {
+        offset: 11757,
+        hex: "cb"
+      },
+      {
+        offset: 11758,
+        hex: "1f"
+      },
+      {
+        offset: 11759,
+        hex: "47"
+      },
+      {
+        offset: 11760,
+        hex: "78"
+      },
+      {
+        offset: 11761,
+        hex: "c1"
+      },
+      {
+        offset: 11762,
+        hex: "c9"
+      },
+      {
+        offset: 12241,
+        hex: "32"
+      },
+      {
+        offset: 12242,
+        hex: "3e"
+      },
+      {
+        offset: 12243,
+        hex: "81"
+      },
+      {
+        offset: 12244,
+        hex: "3a"
+      },
+      {
+        offset: 12245,
+        hex: "47"
+      },
+      {
+        offset: 12246,
+        hex: "80"
+      },
+      {
+        offset: 12247,
+        hex: "c9"
+      },
+      {
+        offset: 12248,
+        hex: "3a"
+      },
+      {
+        offset: 12249,
+        hex: "51"
+      },
+      {
+        offset: 12250,
+        hex: "82"
+      },
+      {
+        offset: 12251,
+        hex: "a7"
+      },
+      {
+        offset: 12252,
+        hex: "c2"
+      },
+      {
+        offset: 12253,
+        hex: "fa"
+      },
+      {
+        offset: 12254,
+        hex: "1b"
+      },
+      {
+        offset: 12255,
+        hex: "3a"
+      },
+      {
+        offset: 12256,
+        hex: "3e"
+      },
+      {
+        offset: 12257,
+        hex: "81"
+      },
+      {
+        offset: 12258,
+        hex: "b7"
+      },
+      {
+        offset: 12259,
+        hex: "ca"
+      },
+      {
+        offset: 12260,
+        hex: "ea"
+      },
+      {
+        offset: 12261,
+        hex: "1b"
+      },
+      {
+        offset: 12262,
+        hex: "af"
+      },
+      {
+        offset: 12263,
+        hex: "32"
+      },
+      {
+        offset: 12264,
+        hex: "3e"
+      },
+      {
+        offset: 12265,
+        hex: "81"
+      },
+      {
+        offset: 12266,
+        hex: "c9"
+      },
+      {
+        offset: 12267,
+        hex: "21"
+      },
+      {
+        offset: 12268,
+        hex: "47"
+      },
+      {
+        offset: 12269,
+        hex: "80"
+      },
+      {
+        offset: 12270,
+        hex: "7e"
+      },
+      {
+        offset: 12271,
+        hex: "fe"
+      },
+      {
+        offset: 12272,
+        hex: "80"
+      },
+      {
+        offset: 12273,
+        hex: "d8"
+      },
+      {
+        offset: 12274,
+        hex: "c3"
+      },
+      {
+        offset: 12275,
+        hex: "ec"
+      },
+      {
+        offset: 12276,
+        hex: "12"
+      },
+      {
+        offset: 12277,
+        hex: "70"
+      },
+      {
+        offset: 12278,
+        hex: "68"
+      },
+      {
+        offset: 12279,
+        hex: "69"
+      },
+      {
+        offset: 12280,
+        hex: "6c"
+      },
+      {
+        offset: 12281,
+        hex: "6d"
+      },
+      {
+        offset: 12282,
+        hex: "75"
+      },
+      {
+        offset: 12283,
+        hex: "72"
+      },
+      {
+        offset: 12284,
+        hex: "72"
+      },
+      {
+        offset: 12285,
+        hex: "2d"
+      },
+      {
+        offset: 12286,
+        hex: "32"
+      },
+      {
+        offset: 12287,
+        hex: "30"
+      }
+    ],
+    variant_byte: {
+      offset: 65535,
+      value: 2
+    },
+    alternates: [],
+    notes: 'From MiSTer MRA "Frogger (Konami Bugfixed).mra". Variant byte at 0xFFFF = core mod (2). Patches applied after the parts. alternates empty: no other set verified on the board.'
+  },
+  scobra: {
+    recipe_version: 1,
+    game: "scobra",
+    title: "Super Cobra",
+    rom_file: "scobra.rom",
+    size: 65536,
+    mame_zips: [
+      "scobra"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "epr1265.2c",
+        crc32: "a0744b3f",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2e",
+        crc32: "8e7245cd",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr1267.2f",
+        crc32: "47a4e6fb",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2h",
+        crc32: "7244f21c",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr1269.2j",
+        crc32: "e1f8a801",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2l",
+        crc32: "d52affde",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr1265.2c",
+        crc32: "a0744b3f",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2e",
+        crc32: "8e7245cd",
+        size: 4096,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "5c",
+        crc32: "d4346959",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "5d",
+        crc32: "cc025d95",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "5e",
+        crc32: "1628c53f",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "5e",
+        crc32: "1628c53f",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "epr1273.5f",
+        crc32: "a96316d3",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "epr1274.5h",
+        crc32: "64d113b4",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "82s123.6e",
+        crc32: "9b87f90d",
+        size: 32,
+        repeat: 1
+      }
+    ],
+    variant_byte: {
+      offset: 65535,
+      value: 3
+    },
+    alternates: [],
+    notes: 'From MiSTer MRA "Super Cobra.mra". Variant byte at 0xFFFF = core mod (3). Patches applied after the parts. alternates empty: no other set verified on the board.'
+  },
+  scramble: {
+    recipe_version: 1,
+    game: "scramble",
+    title: "Scramble",
+    rom_file: "scramble.rom",
+    size: 65536,
+    mame_zips: [
+      "scramble",
+      "scrambles"
+    ],
+    items: [
+      {
+        type: "part",
+        name: "2d",
+        crc32: "b89207a1",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2e",
+        crc32: "e9b4b9eb",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2f",
+        crc32: "a1f14f4c",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2h",
+        crc32: "591bc0d9",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2j",
+        crc32: "22f11b6b",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2l",
+        crc32: "705ffe49",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2m",
+        crc32: "ea26c35c",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2p",
+        crc32: "94d8f5e3",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2d",
+        crc32: "b89207a1",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2e",
+        crc32: "e9b4b9eb",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2f",
+        crc32: "a1f14f4c",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2h",
+        crc32: "591bc0d9",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2j",
+        crc32: "22f11b6b",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2l",
+        crc32: "705ffe49",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2m",
+        crc32: "ea26c35c",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "2p",
+        crc32: "94d8f5e3",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "ot1.5c",
+        crc32: "bcd297f0",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "ot2.5d",
+        crc32: "de7912da",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "ot3.5e",
+        crc32: "ba2fa933",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "ot3.5e",
+        crc32: "ba2fa933",
+        size: 2048,
+        repeat: 1
+      },
+      {
+        type: "part",
+        name: "5h",
+        crc32: "516e029e",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "5f",
+        crc32: "5f30311a",
+        size: 2048,
+        repeat: 4
+      },
+      {
+        type: "part",
+        name: "c01s.6e",
+        crc32: "4e3caeab",
+        size: 32,
+        repeat: 1
+      }
+    ],
+    variant_byte: {
+      offset: 65535,
+      value: 0
+    },
+    alternates: [],
+    notes: 'From MiSTer MRA "Scramble (Stern, Set 1).mra". Variant byte at 0xFFFF = core mod (0). Patches applied after the parts. alternates empty: no other set verified on the board.'
+  }
 };
 
 // ../../packages/flasher-core/dist/core-catalog.js
@@ -5455,6 +7248,38 @@ function findCore(id, catalog = CORE_CATALOG) {
 }
 function gameExtensions(core) {
   return [...new Set(core.games.flatMap((g) => g.ext.map((e) => e.toLowerCase())))];
+}
+var ARCADE_RECIPES = arcade_recipes_default;
+function arcadeGames(core) {
+  return core.arcade?.games ?? [];
+}
+function arcadeRecipe(game) {
+  const r = ARCADE_RECIPES[game.id];
+  if (!r)
+    throw new Error(`No ROM recipe for ${game.name}.`);
+  return r;
+}
+function arcadeReleaseId(game) {
+  return `arcade:${game.id}`;
+}
+function arcadeGameCore(core, game) {
+  return { ...core, id: arcadeReleaseId(game), name: game.name, assetPattern: game.assetPattern, companion: { coreId: 0, xmlName: game.xmlName }, arcade: void 0 };
+}
+function matchRunningArcadeGame(running, catalog = CORE_CATALOG) {
+  if (!running.name)
+    return void 0;
+  for (const core of catalog.cores) {
+    const game = arcadeGames(core).find((g) => g.xmlName.toLowerCase() === running.name.toLowerCase());
+    if (game)
+      return { core, game };
+  }
+  return void 0;
+}
+function checkRunningArcadeGame(statusText, game) {
+  const running = parseRunningCore(statusText);
+  if (!running)
+    return "unknown";
+  return running.name?.toLowerCase() === game.xmlName.toLowerCase() ? "running" : "other";
 }
 function parseRunningCore(statusText) {
   const line = statusText.split(/\r?\n/).find((l) => /^\s*PAPILIO_CORE\s/.test(l));
@@ -5483,6 +7308,9 @@ function parseCompanionFeatures(statusText) {
 }
 function matchRunningCore(running, catalog = CORE_CATALOG) {
   if (running.name) {
+    const arcade = matchRunningArcadeGame(running, catalog);
+    if (arcade)
+      return arcade.core;
     const byName = catalog.cores.find((c) => c.companion.xmlName?.toLowerCase() === running.name.toLowerCase());
     if (byName)
       return byName;
@@ -5573,7 +7401,13 @@ function identifyGame(fileName, data, catalog = CORE_CATALOG) {
     return { kind: "unknown", reason: "This looks like an Apple II disk in .dsk/.po order. The Apple IIe core only takes .nib disks, so convert it to .nib first." };
   }
   if (ext === "zip") {
-    return { kind: "unknown", reason: "Arcade game zips aren't supported by the Loader yet." };
+    let zip;
+    try {
+      zip = readZip(data);
+    } catch (err2) {
+      return { kind: "unknown", reason: `${fileName}: ${err2 instanceof Error ? err2.message : err2}` };
+    }
+    return identifyArcadeZips([zip], catalog);
   }
   const found = /* @__PURE__ */ new Map();
   const add = (coreId, confidence, reason) => {
@@ -5618,6 +7452,26 @@ function needsSystemChoice(id) {
   if (id.candidates[0].confidence === "guess")
     return true;
   return id.candidates.length > 1 && id.candidates[0].confidence === id.candidates[1].confidence;
+}
+function identifyArcadeZips(zips, catalog = CORE_CATALOG) {
+  const core = catalog.cores.find((c) => c.arcade);
+  if (!core)
+    return { kind: "unknown", reason: "This Loader has no arcade cores." };
+  const games = arcadeGames(core);
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const matches = matchRecipes(games.map((g) => ARCADE_RECIPES[g.id]).filter(Boolean), zips);
+  if (!matches.length) {
+    return { kind: "unknown", reason: "None of the files in this zip belong to an arcade game the Retrocade cores can run (checked by CRC32, so zip and file names don't matter). A different MAME version of the set may have other files." };
+  }
+  const type = core.games[0];
+  const candidates = matches.map((m) => {
+    const game = byId.get(m.recipe.rom_file.replace(/\.rom$/, ""));
+    const confidence = m.missing.length === 0 ? "certain" : m.found * 2 >= m.needed ? "likely" : "guess";
+    const reason = m.missing.length === 0 ? `${game.name}: all ${m.needed} ROM files found` : `${game.name}: ${m.found} of ${m.needed} ROM files found (missing ${m.missing.join(", ")})`;
+    return { core, type, confidence, reason, arcade: { game, match: m } };
+  });
+  const complete = candidates.filter((c) => c.confidence === "certain");
+  return { kind: "game", candidates: complete.length ? complete : candidates };
 }
 
 // ../../packages/flasher-core/dist/game-load.js
@@ -5728,6 +7582,53 @@ async function loadGame(opts) {
     notes.unshift(core.swapNote);
   return { coreInstalled, notes, reply, storedName };
 }
+async function loadArcadeGame(opts) {
+  const { core, game, board } = opts;
+  const say = opts.onStatus ?? (() => {
+  });
+  const recipe = arcadeRecipe(game);
+  const storedName = recipe.rom_file;
+  say(`Building ${storedName} from your zip\u2026`);
+  const rom = await buildArcadeRom(recipe, opts.zips);
+  const target = arcadeGameCore(core, game);
+  say("Checking which core is on the board\u2026");
+  const statusText = await board.status();
+  let coreInstalled = false;
+  if (checkRunningArcadeGame(statusText, game) !== "running") {
+    const from = checkRunningCore(statusText, target, opts.lastWrittenId);
+    if (!await opts.confirmCoreSwitch(from, target))
+      throw new LoadGameStopped("Nothing was changed.", "cancelled");
+    say(`Putting the ${game.name} core on the board\u2026`);
+    await board.installCore(target);
+    coreInstalled = true;
+  }
+  const notes = [];
+  const exists = await board.romExists(core.romDir, storedName);
+  if (exists === true && !opts.replaceExisting) {
+    notes.push(`/roms/${core.romDir}/${storedName} is already on the SD card, so it was not sent again${coreInstalled ? "; the core starts it by itself" : ""}. Send it again with the replace option if the ROM changed.`);
+    return { coreInstalled, notes, reply: "", storedName, uploaded: false };
+  }
+  if (exists === null)
+    notes.push("This FPGA-Companion can't say whether the .rom is already on the card, so it was sent again.");
+  if (board.hideOsd)
+    await board.hideOsd().catch(() => {
+    });
+  say(`Uploading ${storedName} (${rom.length} bytes)\u2026`);
+  let reply;
+  try {
+    reply = await board.upload(core.romDir, storedName, rom);
+  } catch (err2) {
+    if (!coreInstalled)
+      throw err2;
+    say("The board was still starting the new core, so I'm sending the game again\u2026");
+    await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 5e3));
+    if (board.hideOsd)
+      await board.hideOsd().catch(() => {
+      });
+    reply = await board.upload(core.romDir, storedName, rom);
+  }
+  return { coreInstalled, notes, reply, storedName, uploaded: true };
+}
 
 // ../../packages/loader-ui/src/dom.js
 function setStatus(el, message, kind) {
@@ -5810,7 +7711,13 @@ function initCoresPage(options = {}) {
       const meta = doc.createElement("p");
       meta.className = "flash-step-desc";
       const exts = gameExtensions(core).map((e) => `.${e}`).join(" ");
-      meta.textContent = `${rel?.available ? `Core ${rel.release}` : "Core not available yet"} \xB7 Games: ${exts}`;
+      const arcade = arcadeGames(core);
+      if (arcade.length) {
+        const ready = arcade.filter((g) => releaseOf(arcadeReleaseId(g))?.available);
+        meta.textContent = `${ready.length} of ${arcade.length} games available: ${arcade.map((g) => g.name).join(", ")}. Drop the game's MAME zip (a set split over several zips: drop them all together; Galaga also needs namco51.zip and namco54.zip). The page builds /roms/arcade/<game>.rom and puts that game's core on the board first.`;
+      } else {
+        meta.textContent = `${rel?.available ? `Core ${rel.release}` : "Core not available yet"} \xB7 Games: ${exts}`;
+      }
       const bios = core.bios.filter((b) => b.required);
       const biosLine = doc.createElement("p");
       biosLine.className = "flash-step-desc";
@@ -5833,16 +7740,20 @@ function initCoresPage(options = {}) {
       input.type = "file";
       input.accept = gameExtensions(core).map((e) => `.${e}`).join(",");
       input.hidden = true;
+      input.multiple = arcade.length > 0;
       pick.append(input, "Load a game");
       input.addEventListener("change", () => {
-        const file = input.files?.[0];
+        const files = [...input.files ?? []];
         input.value = "";
-        if (file) runLoad(core, file, state);
+        if (!files.length) return;
+        if (arcade.length) runLoadArcade(files, state);
+        else runLoad(core, files[0], state);
       });
       const install = doc.createElement("button");
       install.className = "btn btn-outline";
       install.textContent = "Switch to this system";
       install.addEventListener("click", () => runInstall(core, state));
+      install.hidden = arcade.length > 0;
       row.append(pick, install);
       const license = doc.createElement("p");
       license.className = "flash-step-desc core-license";
@@ -5855,7 +7766,14 @@ function initCoresPage(options = {}) {
       license.append(src);
       card.append(h, meta, biosLine, row, state, license);
       els.cards.append(card);
-      cardEls.set(core.id, { card, state, install, pick, input, available: !!rel?.available });
+      cardEls.set(core.id, {
+        card,
+        state,
+        install,
+        pick,
+        input,
+        available: arcade.length ? arcade.some((g) => releaseOf(arcadeReleaseId(g))?.available) : !!rel?.available
+      });
     }
     updateButtons();
   }
@@ -5886,7 +7804,8 @@ function initCoresPage(options = {}) {
         setStatus(els.boardStatus, "The board is in the bootloader. Loading a game starts FPGA-Companion again.");
       } else if (r) {
         running = matchRunningCore(r) ?? null;
-        setStatus(els.boardStatus, running ? `Running: ${running.name}${r.version ? ` (${r.version})` : ""}.` : `Running a core this page doesn't know (${r.name ?? `ID ${r.coreId}`}).`, "ok");
+        const arcadeRunning = matchRunningArcadeGame(r);
+        setStatus(els.boardStatus, running ? `Running: ${arcadeRunning ? `${arcadeRunning.game.name} (arcade)` : running.name}${r.version ? ` (${r.version})` : ""}.` : `Running a core this page doesn't know (${r.name ?? `ID ${r.coreId}`}).`, "ok");
       } else {
         running = findCore(lastWrittenFor(ip()) ?? "") ?? null;
         setStatus(els.boardStatus, running ? `This FPGA-Companion doesn't say which core runs; this page last put ${running.name} on it.` : "This FPGA-Companion doesn't say which core runs. Update it, or switch to a system to be sure.");
@@ -5976,6 +7895,69 @@ function initCoresPage(options = {}) {
       await checkBoard();
     }
   }
+  async function runLoadArcade(files, state, chosenGameId) {
+    if (busy) return;
+    const core = CORE_CATALOG.cores.find((c) => c.arcade);
+    if (!IPV4.test(ip())) {
+      setStatus(state, "Enter the board's IP address at the top first.", "error");
+      return;
+    }
+    busy = true;
+    updateButtons();
+    try {
+      const zips = [];
+      for (const f of files) {
+        try {
+          zips.push(readZip(new Uint8Array(await f.arrayBuffer())));
+        } catch (err2) {
+          throw new Error(`${f.name}: ${err2.message}`);
+        }
+      }
+      const id = identifyArcadeZips(zips);
+      if (id.kind !== "game") throw new Error(id.kind === "unknown" ? id.reason : "That isn't a game.");
+      const options2 = id.candidates.filter((c) => c.arcade);
+      let pick = chosenGameId ? options2.find((c) => c.arcade.game.id === chosenGameId) : void 0;
+      if (!pick && (options2.length === 1 || options2[0].confidence !== options2[1].confidence)) pick = options2[0];
+      if (!pick) {
+        setStatus(state, "These files fit more than one game. Which one?");
+        els.choice.replaceChildren();
+        for (const c of options2) {
+          const b = doc.createElement("button");
+          b.className = "btn btn-outline";
+          b.textContent = c.arcade.game.name;
+          b.addEventListener("click", () => {
+            els.choice.replaceChildren();
+            runLoadArcade(files, state, c.arcade.game.id);
+          });
+          els.choice.append(b);
+        }
+        return;
+      }
+      const game = pick.arcade.game;
+      const result = await loadArcadeGame({
+        core,
+        game,
+        zips,
+        board: boardAccess(state),
+        lastWrittenId: lastWrittenFor(ip()),
+        confirmCoreSwitch: confirmSwitch,
+        onStatus: (t) => {
+          setStatus(state, t);
+          log(`${game.name}: ${t}`);
+        }
+      });
+      for (const n of result.notes) log(`${game.name}: ${n}`);
+      setStatus(state, `${game.name} is loaded${result.coreInstalled ? " on its own new core" : ""}.${result.notes.length ? ` ${result.notes[0]}` : ""}`, "ok");
+      if (result.reply) log(`${game.name}: ${result.reply.trim()}`);
+    } catch (err2) {
+      const msg = err2 instanceof LoadGameStopped ? err2.message : `That didn't work: ${err2.message}`;
+      setStatus(state, msg, err2 instanceof LoadGameStopped && err2.reason === "cancelled" ? void 0 : "error");
+      log(`Arcade: ${msg}`);
+    } finally {
+      busy = false;
+      await checkBoard();
+    }
+  }
   async function runInstall(core, state) {
     if (busy) return;
     busy = true;
@@ -5997,8 +7979,15 @@ function initCoresPage(options = {}) {
       await checkBoard();
     }
   }
-  async function handleDropped(file) {
+  async function handleDropped(files) {
     els.choice.replaceChildren();
+    const file = files[0];
+    if (files.every((f) => /\.zip$/i.test(f.name))) {
+      const arcadeCore = CORE_CATALOG.cores.find((c) => c.arcade);
+      setStatus(els.dropStatus, `${files.map((f) => f.name).join(", ")}: arcade game zip.`);
+      await runLoadArcade(files, cardEls.get(arcadeCore.id).state);
+      return;
+    }
     const data = new Uint8Array(await file.arrayBuffer());
     const id = identifyGame(file.name, data);
     if (id.kind === "bios") {
@@ -6035,13 +8024,13 @@ function initCoresPage(options = {}) {
   els.drop.addEventListener("drop", (e) => {
     e.preventDefault();
     els.drop.classList.remove("is-over");
-    const file = e.dataTransfer?.files?.[0];
-    if (file) handleDropped(file);
+    const files = [...e.dataTransfer?.files ?? []];
+    if (files.length) handleDropped(files);
   });
   els.dropInput.addEventListener("change", () => {
-    const file = els.dropInput.files?.[0];
+    const files = [...els.dropInput.files ?? []];
     els.dropInput.value = "";
-    if (file) handleDropped(file);
+    if (files.length) handleDropped(files);
   });
   els.ip.addEventListener("input", updateButtons);
   els.ip.addEventListener("change", () => checkBoard());

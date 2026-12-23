@@ -1,0 +1,1592 @@
+{
+ "centiped": {
+  "recipe_version": 1,
+  "game": "centiped",
+  "title": "Centipede",
+  "rom_file": "centiped.rom",
+  "size": 12544,
+  "mame_zips": [
+   "centiped"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "136001-407.d1",
+    "crc32": "c4d995eb",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "136001-408.e1",
+    "crc32": "bcdebe1b",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "136001-409.fh1",
+    "crc32": "66d7b04a",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "136001-410.j1",
+    "crc32": "33ce4640",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "136001-211.f7",
+    "crc32": "880acfb9",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "136001-212.hj7",
+    "crc32": "b1397029",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "136001-213.p4",
+    "crc32": "6fa3093a",
+    "size": 256,
+    "repeat": 1
+   }
+  ],
+  "alternates": [],
+  "notes": "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+ },
+ "galaga": {
+  "recipe_version": 1,
+  "game": "galaga",
+  "title": "Galaga",
+  "rom_file": "galaga.rom",
+  "size": 43008,
+  "mame_zips": [
+   "galaga",
+   "namco51",
+   "namco54"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "3200a",
+    "crc32": "3ef0b053",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "3300b",
+    "crc32": "1b280831",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "3400c",
+    "crc32": "16233d33",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "3500d",
+    "crc32": "0aaf5c23",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "3600e",
+    "crc32": "bc556e76",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "3700g",
+    "crc32": "b07f0aa4",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2800l",
+    "crc32": "ad447c80",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2700k",
+    "crc32": "dd6f1afc",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2600j",
+    "crc32": "58b2f47c",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2600j",
+    "crc32": "58b2f47c",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "51xx",
+    "crc32": "c2f57ef8",
+    "size": 1024,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "54xx",
+    "crc32": "ee7357e0",
+    "size": 1024,
+    "repeat": 1
+   }
+  ],
+  "alternates": [],
+  "notes": "Midway set 1 (MRA \"Galaga (Midway, Set 1)\"). Namco 51xx/54xx MCU ROMs come from the namco51 and namco54 zips. No other set verified on the board."
+ },
+ "galaxian": {
+  "recipe_version": 1,
+  "game": "galaxian",
+  "title": "Galaxian",
+  "rom_file": "galaxian.rom",
+  "size": 24608,
+  "mame_zips": [
+   "galaxian"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "galmidw.u",
+    "crc32": "745e2d61",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "galmidw.v",
+    "crc32": "9c999a40",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "galmidw.w",
+    "crc32": "b5894925",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "galmidw.y",
+    "crc32": "6b3ca10b",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "7l",
+    "crc32": "1b933207",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "7l",
+    "crc32": "1b933207",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "7l",
+    "crc32": "1b933207",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "7l",
+    "crc32": "1b933207",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "1h.bin",
+    "crc32": "39fb43a4",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "1h.bin",
+    "crc32": "39fb43a4",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "1k.bin",
+    "crc32": "7e3f56a2",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "1k.bin",
+    "crc32": "7e3f56a2",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "6l.bpr",
+    "crc32": "c3ac9467",
+    "size": 32,
+    "repeat": 1
+   }
+  ],
+  "alternates": [],
+  "notes": "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+ },
+ "invaders": {
+  "recipe_version": 1,
+  "game": "invaders",
+  "title": "Space Invaders",
+  "rom_file": "invaders.rom",
+  "size": 18433,
+  "mame_zips": [
+   "invaders"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "invaders.h",
+    "crc32": "734f5ad8",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "invaders.g",
+    "crc32": "6bfaca4a",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "invaders.f",
+    "crc32": "0ccead96",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "invaders.e",
+    "crc32": "14e538b0",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "fill",
+    "size": 8192,
+    "value": 0
+   },
+   {
+    "type": "literal",
+    "hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070704040404040404040407070707070707070707070707070701010101070707070404040404040404040707070707070707070707070707070101010107070707040404040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707070704040404040404070707070707070707070707070707010101010707070707070404040404040407070707070707070707070707070701010101070707070707040404040404040707070707070707070707070707070101010107070707",
+    "repeat": 1,
+    "comment": "colour overlay map from the MiSTer MRA (2 KB)"
+   },
+   {
+    "type": "fill",
+    "size": 1,
+    "value": 0,
+    "comment": "mod byte 0 = Space Invaders"
+   }
+  ],
+  "alternates": [],
+  "notes": "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+ },
+ "pacman": {
+  "recipe_version": 1,
+  "game": "pacman",
+  "title": "Pac-Man",
+  "rom_file": "pacman.rom",
+  "size": 25376,
+  "mame_zips": [
+   "pacman"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "pacman.6e",
+    "crc32": "c1e6ab10",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "pacman.6f",
+    "crc32": "1a6fb2d4",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "pacman.6h",
+    "crc32": "bcdd1beb",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "pacman.6j",
+    "crc32": "817d94e3",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "pacman.5e",
+    "crc32": "0c944964",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "pacman.5f",
+    "crc32": "958fedf9",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "82s123.7f",
+    "crc32": "2fc650bd",
+    "size": 32,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "82s126.4a",
+    "crc32": "3eb3a8e4",
+    "size": 256,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "82s126.1m",
+    "crc32": "a9cc86bf",
+    "size": 256,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "82s126.3m",
+    "crc32": "77245b66",
+    "size": 256,
+    "repeat": 1
+   }
+  ],
+  "alternates": [],
+  "notes": "Part names, sizes and CRC32 only. alternates is empty: no other set has been verified on the board."
+ },
+ "amidar": {
+  "recipe_version": 1,
+  "game": "amidar",
+  "title": "Amidar",
+  "rom_file": "amidar.rom",
+  "size": 65536,
+  "mame_zips": [
+   "amidar",
+   "amidars"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "am2d",
+    "crc32": "24b79547",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2e",
+    "crc32": "4c64161e",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2f",
+    "crc32": "b3987a72",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2h",
+    "crc32": "29873461",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2j",
+    "crc32": "0fdd54d8",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2l",
+    "crc32": "5382f7ed",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2m",
+    "crc32": "1d7109e9",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2p",
+    "crc32": "c9163ac6",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2d",
+    "crc32": "24b79547",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2e",
+    "crc32": "4c64161e",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2f",
+    "crc32": "b3987a72",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2h",
+    "crc32": "29873461",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2j",
+    "crc32": "0fdd54d8",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2l",
+    "crc32": "5382f7ed",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2m",
+    "crc32": "1d7109e9",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "am2p",
+    "crc32": "c9163ac6",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "amidarus.5c",
+    "crc32": "8ca7b750",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "amidarus.5d",
+    "crc32": "9b5bdc0a",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2716.a5",
+    "crc32": "3029f94f",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "2716.a6",
+    "crc32": "2082ad0a",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "amidar.clr",
+    "crc32": "f940dcc3",
+    "size": 32,
+    "repeat": 1
+   }
+  ],
+  "variant_byte": {
+   "offset": 65535,
+   "value": 1
+  },
+  "alternates": [],
+  "notes": "From MiSTer MRA \"Amidar (Scramble).mra\". Variant byte at 0xFFFF = core mod (1). Patches applied after the parts. alternates empty: no other set verified on the board."
+ },
+ "frogger": {
+  "recipe_version": 1,
+  "game": "frogger",
+  "title": "Frogger",
+  "rom_file": "frogger.rom",
+  "size": 65536,
+  "mame_zips": [
+   "frogger",
+   "froggers2"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "frogger.26",
+    "crc32": "597696d6",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "frogger.27",
+    "crc32": "b6e6fcc3",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "frsm3.7",
+    "crc32": "aca22ae0",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-1015.ic8",
+    "crc32": "bf293a02",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "frogger.26",
+    "crc32": "597696d6",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "frogger.27",
+    "crc32": "b6e6fcc3",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "frsm3.7",
+    "crc32": "aca22ae0",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-1015.ic8",
+    "crc32": "bf293a02",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-608.ic32",
+    "crc32": "e8ab0256",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-609.ic33",
+    "crc32": "7380a48f",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-610.ic34",
+    "crc32": "31d7eb27",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-610.ic34",
+    "crc32": "31d7eb27",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr-606.ic102",
+    "crc32": "f524ee30",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "epr-607.ic101",
+    "crc32": "05f7d883",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "pr-91.6l",
+    "crc32": "413703bf",
+    "size": 32,
+    "repeat": 1
+   }
+  ],
+  "patches": [
+   {
+    "offset": 4630,
+    "hex": "40"
+   },
+   {
+    "offset": 4638,
+    "hex": "23"
+   },
+   {
+    "offset": 4646,
+    "hex": "60"
+   },
+   {
+    "offset": 4654,
+    "hex": "30"
+   },
+   {
+    "offset": 4662,
+    "hex": "33"
+   },
+   {
+    "offset": 4765,
+    "hex": "06"
+   },
+   {
+    "offset": 4841,
+    "hex": "c3"
+   },
+   {
+    "offset": 4842,
+    "hex": "eb"
+   },
+   {
+    "offset": 4843,
+    "hex": "2f"
+   },
+   {
+    "offset": 4920,
+    "hex": "40"
+   },
+   {
+    "offset": 4928,
+    "hex": "23"
+   },
+   {
+    "offset": 4936,
+    "hex": "60"
+   },
+   {
+    "offset": 4944,
+    "hex": "30"
+   },
+   {
+    "offset": 4952,
+    "hex": "33"
+   },
+   {
+    "offset": 7140,
+    "hex": "c3"
+   },
+   {
+    "offset": 7141,
+    "hex": "d8"
+   },
+   {
+    "offset": 7142,
+    "hex": "2f"
+   },
+   {
+    "offset": 7243,
+    "hex": "df"
+   },
+   {
+    "offset": 7280,
+    "hex": "cd"
+   },
+   {
+    "offset": 7281,
+    "hex": "c9"
+   },
+   {
+    "offset": 7282,
+    "hex": "2d"
+   },
+   {
+    "offset": 7338,
+    "hex": "12"
+   },
+   {
+    "offset": 7375,
+    "hex": "cd"
+   },
+   {
+    "offset": 7376,
+    "hex": "df"
+   },
+   {
+    "offset": 7377,
+    "hex": "2d"
+   },
+   {
+    "offset": 7549,
+    "hex": "97"
+   },
+   {
+    "offset": 7557,
+    "hex": "97"
+   },
+   {
+    "offset": 7568,
+    "hex": "cd"
+   },
+   {
+    "offset": 7569,
+    "hex": "d1"
+   },
+   {
+    "offset": 7570,
+    "hex": "2f"
+   },
+   {
+    "offset": 7571,
+    "hex": "00"
+   },
+   {
+    "offset": 7572,
+    "hex": "00"
+   },
+   {
+    "offset": 7576,
+    "hex": "97"
+   },
+   {
+    "offset": 7649,
+    "hex": "cd"
+   },
+   {
+    "offset": 7650,
+    "hex": "d1"
+   },
+   {
+    "offset": 7651,
+    "hex": "2f"
+   },
+   {
+    "offset": 7652,
+    "hex": "00"
+   },
+   {
+    "offset": 7653,
+    "hex": "00"
+   },
+   {
+    "offset": 7657,
+    "hex": "97"
+   },
+   {
+    "offset": 7730,
+    "hex": "cd"
+   },
+   {
+    "offset": 7731,
+    "hex": "d1"
+   },
+   {
+    "offset": 7732,
+    "hex": "2f"
+   },
+   {
+    "offset": 7733,
+    "hex": "00"
+   },
+   {
+    "offset": 7734,
+    "hex": "00"
+   },
+   {
+    "offset": 7738,
+    "hex": "97"
+   },
+   {
+    "offset": 7811,
+    "hex": "cd"
+   },
+   {
+    "offset": 7812,
+    "hex": "d1"
+   },
+   {
+    "offset": 7813,
+    "hex": "2f"
+   },
+   {
+    "offset": 7814,
+    "hex": "00"
+   },
+   {
+    "offset": 7815,
+    "hex": "00"
+   },
+   {
+    "offset": 7819,
+    "hex": "97"
+   },
+   {
+    "offset": 7892,
+    "hex": "cd"
+   },
+   {
+    "offset": 7893,
+    "hex": "d1"
+   },
+   {
+    "offset": 7894,
+    "hex": "2f"
+   },
+   {
+    "offset": 7895,
+    "hex": "00"
+   },
+   {
+    "offset": 7896,
+    "hex": "00"
+   },
+   {
+    "offset": 7900,
+    "hex": "97"
+   },
+   {
+    "offset": 11721,
+    "hex": "c5"
+   },
+   {
+    "offset": 11722,
+    "hex": "3a"
+   },
+   {
+    "offset": 11723,
+    "hex": "58"
+   },
+   {
+    "offset": 11724,
+    "hex": "82"
+   },
+   {
+    "offset": 11725,
+    "hex": "47"
+   },
+   {
+    "offset": 11726,
+    "hex": "3a"
+   },
+   {
+    "offset": 11727,
+    "hex": "44"
+   },
+   {
+    "offset": 11728,
+    "hex": "80"
+   },
+   {
+    "offset": 11729,
+    "hex": "fe"
+   },
+   {
+    "offset": 11730,
+    "hex": "d1"
+   },
+   {
+    "offset": 11731,
+    "hex": "38"
+   },
+   {
+    "offset": 11732,
+    "hex": "07"
+   },
+   {
+    "offset": 11733,
+    "hex": "47"
+   },
+   {
+    "offset": 11734,
+    "hex": "3e"
+   },
+   {
+    "offset": 11735,
+    "hex": "e2"
+   },
+   {
+    "offset": 11736,
+    "hex": "90"
+   },
+   {
+    "offset": 11737,
+    "hex": "cb"
+   },
+   {
+    "offset": 11738,
+    "hex": "1f"
+   },
+   {
+    "offset": 11739,
+    "hex": "47"
+   },
+   {
+    "offset": 11740,
+    "hex": "78"
+   },
+   {
+    "offset": 11741,
+    "hex": "c1"
+   },
+   {
+    "offset": 11742,
+    "hex": "c9"
+   },
+   {
+    "offset": 11743,
+    "hex": "c5"
+   },
+   {
+    "offset": 11744,
+    "hex": "3a"
+   },
+   {
+    "offset": 11745,
+    "hex": "59"
+   },
+   {
+    "offset": 11746,
+    "hex": "82"
+   },
+   {
+    "offset": 11747,
+    "hex": "47"
+   },
+   {
+    "offset": 11748,
+    "hex": "3a"
+   },
+   {
+    "offset": 11749,
+    "hex": "44"
+   },
+   {
+    "offset": 11750,
+    "hex": "80"
+   },
+   {
+    "offset": 11751,
+    "hex": "fe"
+   },
+   {
+    "offset": 11752,
+    "hex": "20"
+   },
+   {
+    "offset": 11753,
+    "hex": "30"
+   },
+   {
+    "offset": 11754,
+    "hex": "05"
+   },
+   {
+    "offset": 11755,
+    "hex": "d6"
+   },
+   {
+    "offset": 11756,
+    "hex": "0e"
+   },
+   {
+    "offset": 11757,
+    "hex": "cb"
+   },
+   {
+    "offset": 11758,
+    "hex": "1f"
+   },
+   {
+    "offset": 11759,
+    "hex": "47"
+   },
+   {
+    "offset": 11760,
+    "hex": "78"
+   },
+   {
+    "offset": 11761,
+    "hex": "c1"
+   },
+   {
+    "offset": 11762,
+    "hex": "c9"
+   },
+   {
+    "offset": 12241,
+    "hex": "32"
+   },
+   {
+    "offset": 12242,
+    "hex": "3e"
+   },
+   {
+    "offset": 12243,
+    "hex": "81"
+   },
+   {
+    "offset": 12244,
+    "hex": "3a"
+   },
+   {
+    "offset": 12245,
+    "hex": "47"
+   },
+   {
+    "offset": 12246,
+    "hex": "80"
+   },
+   {
+    "offset": 12247,
+    "hex": "c9"
+   },
+   {
+    "offset": 12248,
+    "hex": "3a"
+   },
+   {
+    "offset": 12249,
+    "hex": "51"
+   },
+   {
+    "offset": 12250,
+    "hex": "82"
+   },
+   {
+    "offset": 12251,
+    "hex": "a7"
+   },
+   {
+    "offset": 12252,
+    "hex": "c2"
+   },
+   {
+    "offset": 12253,
+    "hex": "fa"
+   },
+   {
+    "offset": 12254,
+    "hex": "1b"
+   },
+   {
+    "offset": 12255,
+    "hex": "3a"
+   },
+   {
+    "offset": 12256,
+    "hex": "3e"
+   },
+   {
+    "offset": 12257,
+    "hex": "81"
+   },
+   {
+    "offset": 12258,
+    "hex": "b7"
+   },
+   {
+    "offset": 12259,
+    "hex": "ca"
+   },
+   {
+    "offset": 12260,
+    "hex": "ea"
+   },
+   {
+    "offset": 12261,
+    "hex": "1b"
+   },
+   {
+    "offset": 12262,
+    "hex": "af"
+   },
+   {
+    "offset": 12263,
+    "hex": "32"
+   },
+   {
+    "offset": 12264,
+    "hex": "3e"
+   },
+   {
+    "offset": 12265,
+    "hex": "81"
+   },
+   {
+    "offset": 12266,
+    "hex": "c9"
+   },
+   {
+    "offset": 12267,
+    "hex": "21"
+   },
+   {
+    "offset": 12268,
+    "hex": "47"
+   },
+   {
+    "offset": 12269,
+    "hex": "80"
+   },
+   {
+    "offset": 12270,
+    "hex": "7e"
+   },
+   {
+    "offset": 12271,
+    "hex": "fe"
+   },
+   {
+    "offset": 12272,
+    "hex": "80"
+   },
+   {
+    "offset": 12273,
+    "hex": "d8"
+   },
+   {
+    "offset": 12274,
+    "hex": "c3"
+   },
+   {
+    "offset": 12275,
+    "hex": "ec"
+   },
+   {
+    "offset": 12276,
+    "hex": "12"
+   },
+   {
+    "offset": 12277,
+    "hex": "70"
+   },
+   {
+    "offset": 12278,
+    "hex": "68"
+   },
+   {
+    "offset": 12279,
+    "hex": "69"
+   },
+   {
+    "offset": 12280,
+    "hex": "6c"
+   },
+   {
+    "offset": 12281,
+    "hex": "6d"
+   },
+   {
+    "offset": 12282,
+    "hex": "75"
+   },
+   {
+    "offset": 12283,
+    "hex": "72"
+   },
+   {
+    "offset": 12284,
+    "hex": "72"
+   },
+   {
+    "offset": 12285,
+    "hex": "2d"
+   },
+   {
+    "offset": 12286,
+    "hex": "32"
+   },
+   {
+    "offset": 12287,
+    "hex": "30"
+   }
+  ],
+  "variant_byte": {
+   "offset": 65535,
+   "value": 2
+  },
+  "alternates": [],
+  "notes": "From MiSTer MRA \"Frogger (Konami Bugfixed).mra\". Variant byte at 0xFFFF = core mod (2). Patches applied after the parts. alternates empty: no other set verified on the board."
+ },
+ "scobra": {
+  "recipe_version": 1,
+  "game": "scobra",
+  "title": "Super Cobra",
+  "rom_file": "scobra.rom",
+  "size": 65536,
+  "mame_zips": [
+   "scobra"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "epr1265.2c",
+    "crc32": "a0744b3f",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2e",
+    "crc32": "8e7245cd",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr1267.2f",
+    "crc32": "47a4e6fb",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2h",
+    "crc32": "7244f21c",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr1269.2j",
+    "crc32": "e1f8a801",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2l",
+    "crc32": "d52affde",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr1265.2c",
+    "crc32": "a0744b3f",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2e",
+    "crc32": "8e7245cd",
+    "size": 4096,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "5c",
+    "crc32": "d4346959",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "5d",
+    "crc32": "cc025d95",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "5e",
+    "crc32": "1628c53f",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "5e",
+    "crc32": "1628c53f",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "epr1273.5f",
+    "crc32": "a96316d3",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "epr1274.5h",
+    "crc32": "64d113b4",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "82s123.6e",
+    "crc32": "9b87f90d",
+    "size": 32,
+    "repeat": 1
+   }
+  ],
+  "variant_byte": {
+   "offset": 65535,
+   "value": 3
+  },
+  "alternates": [],
+  "notes": "From MiSTer MRA \"Super Cobra.mra\". Variant byte at 0xFFFF = core mod (3). Patches applied after the parts. alternates empty: no other set verified on the board."
+ },
+ "scramble": {
+  "recipe_version": 1,
+  "game": "scramble",
+  "title": "Scramble",
+  "rom_file": "scramble.rom",
+  "size": 65536,
+  "mame_zips": [
+   "scramble",
+   "scrambles"
+  ],
+  "items": [
+   {
+    "type": "part",
+    "name": "2d",
+    "crc32": "b89207a1",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2e",
+    "crc32": "e9b4b9eb",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2f",
+    "crc32": "a1f14f4c",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2h",
+    "crc32": "591bc0d9",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2j",
+    "crc32": "22f11b6b",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2l",
+    "crc32": "705ffe49",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2m",
+    "crc32": "ea26c35c",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2p",
+    "crc32": "94d8f5e3",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2d",
+    "crc32": "b89207a1",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2e",
+    "crc32": "e9b4b9eb",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2f",
+    "crc32": "a1f14f4c",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2h",
+    "crc32": "591bc0d9",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2j",
+    "crc32": "22f11b6b",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2l",
+    "crc32": "705ffe49",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2m",
+    "crc32": "ea26c35c",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "2p",
+    "crc32": "94d8f5e3",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "ot1.5c",
+    "crc32": "bcd297f0",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "ot2.5d",
+    "crc32": "de7912da",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "ot3.5e",
+    "crc32": "ba2fa933",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "ot3.5e",
+    "crc32": "ba2fa933",
+    "size": 2048,
+    "repeat": 1
+   },
+   {
+    "type": "part",
+    "name": "5h",
+    "crc32": "516e029e",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "5f",
+    "crc32": "5f30311a",
+    "size": 2048,
+    "repeat": 4
+   },
+   {
+    "type": "part",
+    "name": "c01s.6e",
+    "crc32": "4e3caeab",
+    "size": 32,
+    "repeat": 1
+   }
+  ],
+  "variant_byte": {
+   "offset": 65535,
+   "value": 0
+  },
+  "alternates": [],
+  "notes": "From MiSTer MRA \"Scramble (Stern, Set 1).mra\". Variant byte at 0xFFFF = core mod (0). Patches applied after the parts. alternates empty: no other set verified on the board."
+ }
+}

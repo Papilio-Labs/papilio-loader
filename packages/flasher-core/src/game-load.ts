@@ -3,7 +3,8 @@
 // FPGA-Companion. Works over WiFi only (ROM uploads need Companion's HTTP
 // server). Board access is passed in, so the web page, the desktop app and
 // the MCP tools share this logic and tests can fake the board.
-import { checkRunningCore, type CoreEntry, type CoreRelease, type CoreCheck } from "./core-catalog.js";
+import { arcadeGameCore, arcadeRecipe, checkRunningArcadeGame, checkRunningCore, type ArcadeGameEntry, type CoreEntry, type CoreRelease, type CoreCheck } from "./core-catalog.js";
+import { buildArcadeRom, type ZipFile } from "./arcade-rom.js";
 import { classifyStatusResponseText } from "./device-status.js";
 import { detectBinaryImageType } from "./image-type.js";
 import { normalizeFpgaImage } from "./gowin-fs.js";
@@ -127,6 +128,8 @@ export interface LoadGameResult {
   reply: string;
   /** Name the game was saved under in /roms/<core>/ (unsafe characters become "_"). */
   storedName: string;
+  /** False when the file was already on the SD card and was not sent again (arcade games). */
+  uploaded?: boolean;
 }
 
 export class LoadGameStopped extends Error {
@@ -183,4 +186,75 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
   }
   if (!coreInstalled && core.swapNote) notes.unshift(core.swapNote);
   return { coreInstalled, notes, reply, storedName };
+}
+
+// ---------------------------------------------------------------------------
+// Arcade: MAME zip(s) in, /roms/arcade/<game>.rom on the card
+// ---------------------------------------------------------------------------
+
+export interface LoadArcadeGameOptions {
+  /** The Arcade catalog entry. */
+  core: CoreEntry;
+  game: ArcadeGameEntry;
+  /** The owner's MAME zip(s) for this game (a set can span several, e.g. Galaga's namco51 and namco54). */
+  zips: ZipFile[];
+  board: BoardAccess;
+  lastWrittenId?: string;
+  /** Asked before the game's core replaces the one on the board. `to` is the single-game core (id "arcade:<game>"). */
+  confirmCoreSwitch(from: CoreCheck, to: CoreEntry): Promise<boolean>;
+  onStatus?: (text: string) => void;
+  retryDelayMs?: number;
+  /** Send the .rom even when /roms/arcade/<game>.rom is already on the card. */
+  replaceExisting?: boolean;
+}
+
+/**
+ * Build the game's .rom from the zips, put the game's core on the board if it
+ * isn't running, and save the .rom as /roms/arcade/<game>.rom. The ROM is built
+ * before anything changes on the board, so missing files stop the load early.
+ * A .rom that is already on the card is not sent again: the core starts it
+ * from there by itself.
+ */
+export async function loadArcadeGame(opts: LoadArcadeGameOptions): Promise<LoadGameResult> {
+  const { core, game, board } = opts;
+  const say = opts.onStatus ?? (() => {});
+  const recipe = arcadeRecipe(game);
+  const storedName = recipe.rom_file;
+
+  say(`Building ${storedName} from your zip…`);
+  const rom = await buildArcadeRom(recipe, opts.zips);
+
+  const target = arcadeGameCore(core, game);
+  say("Checking which core is on the board…");
+  const statusText = await board.status();
+  let coreInstalled = false;
+  if (checkRunningArcadeGame(statusText, game) !== "running") {
+    const from = checkRunningCore(statusText, target, opts.lastWrittenId);
+    if (!(await opts.confirmCoreSwitch(from, target))) throw new LoadGameStopped("Nothing was changed.", "cancelled");
+    say(`Putting the ${game.name} core on the board…`);
+    await board.installCore(target);
+    coreInstalled = true;
+  }
+
+  const notes: string[] = [];
+  const exists = await board.romExists(core.romDir, storedName);
+  if (exists === true && !opts.replaceExisting) {
+    notes.push(`/roms/${core.romDir}/${storedName} is already on the SD card, so it was not sent again${coreInstalled ? "; the core starts it by itself" : ""}. Send it again with the replace option if the ROM changed.`);
+    return { coreInstalled, notes, reply: "", storedName, uploaded: false };
+  }
+  if (exists === null) notes.push("This FPGA-Companion can't say whether the .rom is already on the card, so it was sent again.");
+
+  if (board.hideOsd) await board.hideOsd().catch(() => {});
+  say(`Uploading ${storedName} (${rom.length} bytes)…`);
+  let reply: string;
+  try {
+    reply = await board.upload(core.romDir, storedName, rom);
+  } catch (err) {
+    if (!coreInstalled) throw err;
+    say("The board was still starting the new core, so I'm sending the game again…");
+    await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 5000));
+    if (board.hideOsd) await board.hideOsd().catch(() => {});
+    reply = await board.upload(core.romDir, storedName, rom);
+  }
+  return { coreInstalled, notes, reply, storedName, uploaded: true };
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error plain .mjs build script without type declarations
-import { pickAsset, pickRelease } from "../../../scripts/fetch-cores.mjs";
+import { fetchTargets, pickAsset, pickRelease } from "../../../scripts/fetch-cores.mjs";
 
 const rel = (tag: string, date: string, extra: Record<string, unknown> = {}) =>
   ({ tag_name: tag, published_at: date, draft: false, prerelease: false, assets: [], ...extra });
@@ -34,5 +34,18 @@ describe("fetch-cores pickAsset", () => {
   });
   it("takes an .fs when there is no .bin", () => {
     expect(pickAsset([a("nanomig_papilio_retrocade.fs")], "\\.(bin|fs)$").asset.name).toBe("nanomig_papilio_retrocade.fs");
+  });
+});
+
+describe("fetch-cores fetchTargets", () => {
+  it("gives the Arcade entry one target per game, with that game's file pattern", () => {
+    const cat = { cores: [
+      { id: "snes", repo: "o/snes", tagPattern: "x", assetPattern: "snes" },
+      { id: "arcade", repo: "o/arcade", tagPattern: "^v0\\.2", assetPattern: "_retrocade\\.bin$", arcade: { games: [
+        { id: "pacman", assetPattern: "^pacman_retrocade\\.bin$" }, { id: "galaga", assetPattern: "^galaga_retrocade\\.bin$" } ] } },
+    ] };
+    const targets = fetchTargets(cat);
+    expect(targets.map((t: { id: string }) => t.id)).toEqual(["snes", "arcade:pacman", "arcade:galaga"]);
+    expect(targets[1]).toMatchObject({ repo: "o/arcade", tagPattern: "^v0\\.2", assetPattern: "^pacman_retrocade\\.bin$" });
   });
 });
