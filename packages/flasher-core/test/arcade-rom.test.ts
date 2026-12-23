@@ -142,7 +142,7 @@ describe("the arcade catalog", () => {
     expect(arcadeGames(arcade).map((g) => g.id)).toEqual(["pacman", "galaga", "galaxian", "invaders", "centiped", "scramble", "amidar", "frogger", "scobra"]);
     expect(arcadeGames(arcade).some((g) => g.id === "dkong")).toBe(false); // Donkey Kong stays off the Cores page
     expect(arcade.preinstall).toBe(false);
-    for (const g of arcadeGames(arcade)) expect(new RegExp(g.assetPattern).test(`${g.id}_retrocade.bin`)).toBe(true);
+    for (const g of arcadeGames(arcade)) expect(new RegExp(g.assetPattern).test(`${g.id === "centiped" ? "centipede" : g.id}_retrocade.bin`)).toBe(true); // ArcadeNano names the Centipede file after its folder
   });
 
   it("only accepts ArcadeNano releases from v0.2.0 on (older ones lack default=)", () => {

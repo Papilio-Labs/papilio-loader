@@ -5634,7 +5634,7 @@ var cores_default = {
           { id: "galaga", name: "Galaga", xmlName: "Galaga", assetPattern: "^galaga_retrocade\\.bin$" },
           { id: "galaxian", name: "Galaxian", xmlName: "Galaxian", assetPattern: "^galaxian_retrocade\\.bin$" },
           { id: "invaders", name: "Space Invaders", xmlName: "Space Invaders", assetPattern: "^invaders_retrocade\\.bin$" },
-          { id: "centiped", name: "Centipede", xmlName: "Centipede", assetPattern: "^centiped_retrocade\\.bin$" },
+          { id: "centiped", name: "Centipede", xmlName: "Centipede", assetPattern: "^centipede_retrocade\\.bin$" },
           { id: "scramble", name: "Scramble", xmlName: "Scramble", assetPattern: "^scramble_retrocade\\.bin$" },
           { id: "amidar", name: "Amidar", xmlName: "Amidar", assetPattern: "^amidar_retrocade\\.bin$" },
           { id: "frogger", name: "Frogger", xmlName: "Frogger", assetPattern: "^frogger_retrocade\\.bin$" },
