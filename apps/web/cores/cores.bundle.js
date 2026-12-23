@@ -5346,6 +5346,7 @@ var cores_default = {
       bios: [
         { slot: "mac", store: "flash", required: true, free: false, note: "Mac Plus ROM (plusrom.bin)." }
       ],
+      swapNote: "The Mac Plus has one internal floppy: if it was already past startup, choose Reset in the OSD so it boots the new disk.",
       license: "GPL-3.0",
       preinstall: true
     },
@@ -5695,7 +5696,21 @@ async function loadGame(opts) {
     });
   const storedName = sdSafeFileName(opts.fileName);
   say(`Uploading ${opts.fileName}\u2026`);
-  const reply = await board.upload(core.romDir, storedName, opts.data);
+  let reply;
+  try {
+    reply = await board.upload(core.romDir, storedName, opts.data);
+  } catch (err2) {
+    if (!coreInstalled)
+      throw err2;
+    say("The board was still starting the new core, so I'm sending the game again\u2026");
+    await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 5e3));
+    if (board.hideOsd)
+      await board.hideOsd().catch(() => {
+      });
+    reply = await board.upload(core.romDir, storedName, opts.data);
+  }
+  if (!coreInstalled && core.swapNote)
+    notes.unshift(core.swapNote);
   return { coreInstalled, notes, reply, storedName };
 }
 

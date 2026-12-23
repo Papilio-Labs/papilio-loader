@@ -397,7 +397,7 @@ function createNodePoster() {
 
 export function createServer(options: McpServerOptions = {}): McpServer {
   const appDataDirectory = getAppDataDirectory(options.appDataRoot ?? getDefaultAppDataRoot());
-  const server = new McpServer({ name: "papilio-loader", version: "0.5.6" });
+  const server = new McpServer({ name: "papilio-loader", version: "0.5.7" });
 
   server.tool("list_serial_ports", "List serial ports and USB identity metadata. Interface 0 is the RetroCade USB console.", {}, async () => {
     return textResult(await NodeSerialAdapter.listPorts());
