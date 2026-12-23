@@ -212,8 +212,9 @@ Also verify standalone tools:
 
 ### Version Information
 
-Update the workspace package versions consistently in `package.json`,
-`apps/web/package.json`, and `apps/desktop/package.json`.
+Run `node scripts/set-version.mjs <version>` to set the version in every
+place that carries it. The root `package.json` is the source the builds read;
+`apps/desktop/test/version-sync.test.ts` fails if any copy drifts.
 
 Note: Update both GUI and tool versions consistently.
 

@@ -7,7 +7,11 @@ import { build, context } from "esbuild";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const { version } = JSON.parse(readFileSync(fileURLToPath(new URL("./package.json", import.meta.url)), "utf8"));
+// The Loader's one version number lives in the root package.json (set it with
+// scripts/set-version.mjs). The web footer, the desktop app (which loads this
+// same bundle) and the release tag all use it. apps/web/package.json used to
+// be read here and drifted to 0.6.0 as an asset version; don't go back to it.
+const { version } = JSON.parse(readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"));
 
 const shared = {
   bundle: true,
