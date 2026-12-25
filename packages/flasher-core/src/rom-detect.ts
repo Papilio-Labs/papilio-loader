@@ -82,6 +82,12 @@ export function identifyRom(fileName: string, data: Uint8Array): RomIdentity | n
     }
   }
 
+  // TRS-80 Model I Level II ROM: 12 or 14 KB, starts with DI (0xF3). Size and first byte are all there is to go on.
+  if ((size === 12 * KB || size === 14 * KB) && data[0] === 0xf3) {
+    return { label: `TRS-80 Model I ROM (${size / KB} KB)`, slotIds: ["trs80"], confidence: /trs|l2|level/.test(name) ? "likely" : "guess",
+      note: "Matched by size and the first byte (DI) only." };
+  }
+
   // C64 1541 DOS ROMs have no header: size plus the file name.
   if (size === 32 * KB || size === 16 * KB) {
     if (/dolphin/.test(name) && size === 32 * KB) return { label: "Dolphin DOS 2 (by file name)", slotIds: ["c64-dolphin"], confidence: "likely" };

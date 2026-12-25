@@ -9995,6 +9995,17 @@ var SYSTEM_ROM_SLOTS = [
     check: "none",
     help: "16 KB, optional.",
     want: "JiffyDOS 1541 ROM, 16 KB. Optional."
+  },
+  {
+    id: "trs80",
+    group: "TRS-80 Model I (TRS80Nano)",
+    label: "TRS-80 Model I Level II ROM",
+    addr: 2228224,
+    sizes: [12 * KB, 14 * KB],
+    check: "trs80",
+    padTo: 16 * KB,
+    help: "12 or 14 KB Level II ROM, padded to 16 KB. TRS80Nano boots from it at power-up; a ROM on the SD card still wins.",
+    want: "TRS-80 Model I Level II BASIC ROM, 12 KB (or 14 KB with the extra 2 KB)."
   }
 ];
 

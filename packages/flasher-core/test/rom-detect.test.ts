@@ -58,6 +58,15 @@ describe("identifyRom", () => {
     expect(identifyRom("JiffyDOS_1541.bin", new Uint8Array(16 * 1024))?.slotIds).toEqual(["c64-jiffy"]);
     expect(identifyRom("random16k.bin", new Uint8Array(16 * 1024))).toBeNull();
   });
+  it("matches a TRS-80 Model I ROM by size and the DI first byte", () => {
+    const rom = new Uint8Array(12 * 1024); rom[0] = 0xf3;
+    expect(identifyRom("level2.rom", rom)?.slotIds).toEqual(["trs80"]);
+    expect(identifyRom("x.bin", rom)?.confidence).toBe("guess");
+    expect(identifyRom("trs80_l2.rom", rom)?.confidence).toBe("likely");
+    expect(identifyRom("level2.rom", new Uint8Array(12 * 1024))).toBeNull();
+    const big = new Uint8Array(14 * 1024); big[0] = 0xf3;
+    expect(identifyRom("level2.rom", big)?.slotIds).toEqual(["trs80"]);
+  });
 });
 
 describe("planRomFolder", () => {

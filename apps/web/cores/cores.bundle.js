@@ -5162,6 +5162,17 @@ var SYSTEM_ROM_SLOTS = [
     check: "none",
     help: "16 KB, optional.",
     want: "JiffyDOS 1541 ROM, 16 KB. Optional."
+  },
+  {
+    id: "trs80",
+    group: "TRS-80 Model I (TRS80Nano)",
+    label: "TRS-80 Model I Level II ROM",
+    addr: 2228224,
+    sizes: [12 * KB, 14 * KB],
+    check: "trs80",
+    padTo: 16 * KB,
+    help: "12 or 14 KB Level II ROM, padded to 16 KB. TRS80Nano boots from it at power-up; a ROM on the SD card still wins.",
+    want: "TRS-80 Model I Level II BASIC ROM, 12 KB (or 14 KB with the extra 2 KB)."
   }
 ];
 function kickstartChecksumOk(data) {
@@ -5256,6 +5267,14 @@ function identifyRom(fileName, data) {
         return { label: tos.name, slotIds: tos.slots, confidence: "certain" };
       return { label: `Atari TOS 0x${u16(data, 2).toString(16)}`, slotIds: [], confidence: "likely", note: "This TOS version has no slot (MiSTeryNano supports ST and STE TOS)." };
     }
+  }
+  if ((size === 12 * KB2 || size === 14 * KB2) && data[0] === 243) {
+    return {
+      label: `TRS-80 Model I ROM (${size / KB2} KB)`,
+      slotIds: ["trs80"],
+      confidence: /trs|l2|level/.test(name) ? "likely" : "guess",
+      note: "Matched by size and the first byte (DI) only."
+    };
   }
   if (size === 32 * KB2 || size === 16 * KB2) {
     if (/dolphin/.test(name) && size === 32 * KB2)
@@ -5550,7 +5569,7 @@ var cores_default = {
         { ext: ["cmd", "bas"], kind: "program", label: "Program" }
       ],
       bios: [
-        { slot: "trs80-level2", store: "sd", sdFile: "level2.rom", required: true, free: false, note: "Level II ROM, 12 or 14 KB. Picked in the menu under Storage, Load ROM after each power-up." }
+        { slot: "trs80", store: "sd-or-flash", sdFile: "level2.rom", required: true, free: false, note: "Level II ROM, 12 or 14 KB. In flash the core boots from it at power-up; /roms/trs80/level2.rom on the SD card is used first when present." }
       ],
       license: "GPL-3.0",
       preinstall: true

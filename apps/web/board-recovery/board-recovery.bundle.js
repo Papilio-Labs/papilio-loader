@@ -10160,8 +10160,20 @@ var SYSTEM_ROM_SLOTS = [
     check: "none",
     help: "16 KB, optional.",
     want: "JiffyDOS 1541 ROM, 16 KB. Optional."
+  },
+  {
+    id: "trs80",
+    group: "TRS-80 Model I (TRS80Nano)",
+    label: "TRS-80 Model I Level II ROM",
+    addr: 2228224,
+    sizes: [12 * KB, 14 * KB],
+    check: "trs80",
+    padTo: 16 * KB,
+    help: "12 or 14 KB Level II ROM, padded to 16 KB. TRS80Nano boots from it at power-up; a ROM on the SD card still wins.",
+    want: "TRS-80 Model I Level II BASIC ROM, 12 KB (or 14 KB with the extra 2 KB)."
   }
 ];
+var TRS80_FIRST_BYTE = 243;
 function kickstartChecksumOk(data) {
   if (data.length % 4)
     return false;
@@ -10199,11 +10211,19 @@ function checkSystemRom(slot, data) {
       errors.push(`The ROM checksum is wrong: the file says ${stored.toString(16).toUpperCase()}, the contents add up to ${computed.toString(16).toUpperCase()}.`);
     }
   }
+  if (slot.check === "trs80" && slot.sizes.includes(data.length) && data[0] !== TRS80_FIRST_BYTE) {
+    errors.push(`This does not look like a TRS-80 Model I ROM: it should start with 0xF3 (DI), this starts with 0x${(data[0] ?? 0).toString(16).toUpperCase().padStart(2, "0")}.`);
+  }
+  let body = data;
+  if (slot.padTo && data.length < slot.padTo) {
+    body = new Uint8Array(slot.padTo).fill(255);
+    body.set(data);
+  }
   const writes = [];
   if (!errors.length) {
-    writes.push({ addr: slot.addr, data });
+    writes.push({ addr: slot.addr, data: body });
     for (const a of slot.copies?.[data.length] ?? [])
-      writes.push({ addr: a, data });
+      writes.push({ addr: a, data: body });
   }
   return { ok: errors.length === 0, errors, warnings, writes };
 }
@@ -10290,6 +10310,14 @@ function identifyRom(fileName, data) {
         return { label: tos.name, slotIds: tos.slots, confidence: "certain" };
       return { label: `Atari TOS 0x${u16(data, 2).toString(16)}`, slotIds: [], confidence: "likely", note: "This TOS version has no slot (MiSTeryNano supports ST and STE TOS)." };
     }
+  }
+  if ((size === 12 * KB2 || size === 14 * KB2) && data[0] === 243) {
+    return {
+      label: `TRS-80 Model I ROM (${size / KB2} KB)`,
+      slotIds: ["trs80"],
+      confidence: /trs|l2|level/.test(name) ? "likely" : "guess",
+      note: "Matched by size and the first byte (DI) only."
+    };
   }
   if (size === 32 * KB2 || size === 16 * KB2) {
     if (/dolphin/.test(name) && size === 32 * KB2)

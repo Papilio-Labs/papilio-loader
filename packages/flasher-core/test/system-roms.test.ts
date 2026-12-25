@@ -76,6 +76,45 @@ describe("checkSystemRom", () => {
   });
 });
 
+describe("TRS-80 Model I ROM slot", () => {
+  // made-up bytes that only share the first byte (DI, 0xF3) with a real ROM
+  const fakeTrs = (size: number, first = 0xf3) => { const d = new Uint8Array(size); for (let i = 0; i < size; i++) d[i] = (i * 7 + 3) & 0xff; d[0] = first; return d; };
+  const slot = () => findSlot("trs80")!;
+  it("sits at 0x220000, 16 KB, above the 1541 DOS ROMs and clear of everything else", () => {
+    expect(slot().addr).toBe(0x220000);
+    expect(slot().padTo).toBe(16 * 1024);
+    expect(loaderCanWrite(slot().addr)).toBe(true);
+  });
+  it("pads a 12 KB ROM to 16 KB with 0xFF and keeps the ROM bytes", () => {
+    const rom = fakeTrs(12 * 1024);
+    const r = checkSystemRom(slot(), rom);
+    expect(r.ok).toBe(true);
+    expect(r.writes).toHaveLength(1);
+    expect(r.writes[0].addr).toBe(0x220000);
+    const out = r.writes[0].data;
+    expect(out.length).toBe(16 * 1024);
+    expect(Array.from(out.subarray(0, 12 * 1024))).toEqual(Array.from(rom));
+    expect(out.subarray(12 * 1024).every((b) => b === 0xff)).toBe(true);
+  });
+  it("pads a 14 KB ROM to 16 KB", () => {
+    const out = checkSystemRom(slot(), fakeTrs(14 * 1024)).writes[0].data;
+    expect(out.length).toBe(16 * 1024);
+    expect(out.subarray(14 * 1024).every((b) => b === 0xff)).toBe(true);
+  });
+  it("refuses other sizes and a first byte that is not 0xF3", () => {
+    expect(checkSystemRom(slot(), fakeTrs(16 * 1024)).errors[0]).toMatch(/Wrong size/);
+    expect(checkSystemRom(slot(), fakeTrs(8 * 1024)).ok).toBe(false);
+    const bad = checkSystemRom(slot(), fakeTrs(12 * 1024, 0x00));
+    expect(bad.ok).toBe(false);
+    expect(bad.errors.join()).toMatch(/0xF3/);
+    expect(bad.writes).toEqual([]);
+  });
+  it("does not change what the other slots write", () => {
+    const d = new Uint8Array(16 * 1024);
+    expect(checkSystemRom(findSlot("c64-cbm")!, d).writes[0].data).toBe(d);
+  });
+});
+
 describe("loader helpers", () => {
   it("builds the write URL and refuses unaligned addresses", async () => {
     const post = vi.fn(async () => "Wrote 1 bytes, verified.");

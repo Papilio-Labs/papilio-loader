@@ -1,5 +1,5 @@
 // system-roms.ts — the system ROMs that live in the Retrocade's SPI flash
-// (Kickstart, TOS, Mac ROM, 1541 DOS), where each goes, and how to check a
+// (Kickstart, TOS, Mac ROM, 1541 DOS, TRS-80 Level II), where each goes, and how to check a
 // user's file before it is written. Addresses follow the upstream MiSTle-Dev
 // install instructions; the canonical table is retrocade-hardware/
 // flash-memory-map.md in papilio-works. Game ROMs never go here, they live
@@ -18,7 +18,9 @@ export interface RomSlot {
   copies?: Record<number, number[]>;
   /** Accepted file sizes in bytes. */
   sizes: number[];
-  check?: "kickstart" | "macplus" | "none";
+  check?: "kickstart" | "macplus" | "trs80" | "none";
+  /** The slot is this long in flash; a shorter accepted file is padded with 0xFF (like an empty socket). */
+  padTo?: number;
   help: string;
   /** What to look for: the file that belongs in this slot. */
   want: string;
@@ -67,7 +69,13 @@ export const SYSTEM_ROM_SLOTS: RomSlot[] = [
   { id: "c64-jiffy", group: "Commodore 64 (C64Nano) 1541 DOS", label: "JiffyDOS", addr: 0x21c000, sizes: [16 * KB], check: "none",
     help: "16 KB, optional.",
     want: "JiffyDOS 1541 ROM, 16 KB. Optional." },
+  { id: "trs80", group: "TRS-80 Model I (TRS80Nano)", label: "TRS-80 Model I Level II ROM", addr: 0x220000, sizes: [12 * KB, 14 * KB], check: "trs80", padTo: 16 * KB,
+    help: "12 or 14 KB Level II ROM, padded to 16 KB. TRS80Nano boots from it at power-up; a ROM on the SD card still wins.",
+    want: "TRS-80 Model I Level II BASIC ROM, 12 KB (or 14 KB with the extra 2 KB)." },
 ];
+
+/** The Model I ROM starts with DI (0xF3). */
+export const TRS80_FIRST_BYTE = 0xf3;
 
 export function findSlot(id: string): RomSlot | undefined {
   return SYSTEM_ROM_SLOTS.find((s) => s.id === id);
@@ -116,10 +124,18 @@ export function checkSystemRom(slot: RomSlot, data: Uint8Array): RomCheck {
       errors.push(`The ROM checksum is wrong: the file says ${stored.toString(16).toUpperCase()}, the contents add up to ${computed.toString(16).toUpperCase()}.`);
     }
   }
+  if (slot.check === "trs80" && slot.sizes.includes(data.length) && data[0] !== TRS80_FIRST_BYTE) {
+    errors.push(`This does not look like a TRS-80 Model I ROM: it should start with 0xF3 (DI), this starts with 0x${(data[0] ?? 0).toString(16).toUpperCase().padStart(2, "0")}.`);
+  }
+  let body = data;
+  if (slot.padTo && data.length < slot.padTo) {
+    body = new Uint8Array(slot.padTo).fill(0xff);
+    body.set(data);
+  }
   const writes: RomWrite[] = [];
   if (!errors.length) {
-    writes.push({ addr: slot.addr, data });
-    for (const a of slot.copies?.[data.length] ?? []) writes.push({ addr: a, data });
+    writes.push({ addr: slot.addr, data: body });
+    for (const a of slot.copies?.[data.length] ?? []) writes.push({ addr: a, data: body });
   }
   return { ok: errors.length === 0, errors, warnings, writes };
 }
