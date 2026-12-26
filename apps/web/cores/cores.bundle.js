@@ -5583,7 +5583,18 @@ var cores_default = {
       ],
       bios: [],
       license: "GPL-3.0",
-      preinstall: true
+      preinstall: true,
+      variantLabel: "SDRAM",
+      variants: [
+        {
+          id: "snesddr3",
+          label: "DDR3 (test version)",
+          tagPattern: "-ddr3(-|$)",
+          assetPattern: "snes_ddr3\\.bin$",
+          xmlName: "SNES-DDR3",
+          note: "Test version: runs from the Tang module's DDR3 memory instead of the SDRAM chip. Same games, same menu. Please report games that hang, glitch or sound wrong, and say which version you used."
+        }
+      ]
     },
     {
       id: "pce",
@@ -7259,7 +7270,25 @@ var arcade_recipes_default = {
 // ../../packages/flasher-core/dist/core-catalog.js
 var CORE_CATALOG = cores_default;
 function findCore(id, catalog = CORE_CATALOG) {
-  return catalog.cores.find((c) => c.id === id);
+  return allCoreVersions(catalog).find((c) => c.id === id);
+}
+function coreVersions(core) {
+  return [core, ...(core.variants ?? []).map((v) => ({
+    ...core,
+    id: v.id,
+    name: `${core.name}, ${v.label}`,
+    tagPattern: v.tagPattern,
+    assetPattern: v.assetPattern,
+    companion: { coreId: core.companion.coreId, xmlName: v.xmlName },
+    preinstall: false,
+    variantLabel: v.label,
+    variantOf: core.id,
+    variantNote: v.note,
+    variants: void 0
+  }))];
+}
+function allCoreVersions(catalog = CORE_CATALOG) {
+  return catalog.cores.flatMap(coreVersions);
 }
 function gameExtensions(core) {
   return [...new Set(core.games.flatMap((g) => g.ext.map((e) => e.toLowerCase())))];
@@ -7326,7 +7355,7 @@ function matchRunningCore(running, catalog = CORE_CATALOG) {
     const arcade = matchRunningArcadeGame(running, catalog);
     if (arcade)
       return arcade.core;
-    const byName = catalog.cores.find((c) => c.companion.xmlName?.toLowerCase() === running.name.toLowerCase());
+    const byName = allCoreVersions(catalog).find((c) => c.companion.xmlName?.toLowerCase() === running.name.toLowerCase());
     if (byName)
       return byName;
   }
@@ -7703,8 +7732,10 @@ function initCoresPage(options = {}) {
   };
   let manifest = { cores: [] };
   let running = null;
+  let lastFound = null;
   let busy = false;
   const cardEls = /* @__PURE__ */ new Map();
+  const chosen = /* @__PURE__ */ new Map();
   const log = (line) => {
     if (!els.log) return;
     els.log.textContent += `${(/* @__PURE__ */ new Date()).toLocaleTimeString()}  ${line}
@@ -7713,6 +7744,7 @@ function initCoresPage(options = {}) {
   };
   const releaseOf = (id) => manifest.cores.find((c) => c.id === id);
   const ip = () => els.ip.value.trim();
+  const versionOf = (core) => coreVersions(core).find((v) => v.id === chosen.get(core.id)) ?? core;
   els.ip.value = storageGet(IP_KEY) || "";
   function renderCards() {
     els.cards.replaceChildren();
@@ -7732,6 +7764,38 @@ function initCoresPage(options = {}) {
         meta.textContent = `${ready.length} of ${arcade.length} games available: ${arcade.map((g) => g.name).join(", ")}. Drop the game's MAME zip (a set split over several zips: drop them all together; Galaga also needs namco51.zip and namco54.zip). The page builds /roms/arcade/<game>.rom and puts that game's core on the board first.`;
       } else {
         meta.textContent = `${rel?.available ? `Core ${rel.release}` : "Core not available yet"} \xB7 Games: ${exts}`;
+      }
+      const versions = coreVersions(core);
+      const versionRow = doc.createElement("div");
+      const versionNote = doc.createElement("p");
+      versionNote.className = "flash-step-desc";
+      const versionSelect = doc.createElement("select");
+      const showVersion = () => {
+        const v = versionOf(core);
+        const r = releaseOf(v.id);
+        versionSelect.value = v.id;
+        meta.textContent = `${r?.available ? `Core ${r.release}` : "Core not available yet"} \xB7 Games: ${exts}`;
+        versionNote.textContent = v.variantNote ?? "";
+        versionNote.hidden = !v.variantNote;
+      };
+      if (versions.length > 1) {
+        versionRow.className = "flash-row";
+        const label = doc.createElement("label");
+        label.textContent = "Version ";
+        for (const v of versions) {
+          const o = doc.createElement("option");
+          o.value = v.id;
+          o.textContent = `${v.variantLabel ?? v.name}${releaseOf(v.id)?.available ? "" : " - not available yet"}`;
+          versionSelect.append(o);
+        }
+        versionSelect.addEventListener("change", () => {
+          chosen.set(core.id, versionSelect.value);
+          showVersion();
+          updateButtons();
+        });
+        label.append(versionSelect);
+        versionRow.append(label);
+        showVersion();
       }
       const bios = core.bios.filter((b) => b.required);
       const biosLine = doc.createElement("p");
@@ -7762,12 +7826,12 @@ function initCoresPage(options = {}) {
         input.value = "";
         if (!files.length) return;
         if (arcade.length) runLoadArcade(files, state);
-        else runLoad(core, files[0], state);
+        else runLoad(versionOf(core), files[0], state);
       });
       const install = doc.createElement("button");
       install.className = "btn btn-outline";
       install.textContent = "Switch to this system";
-      install.addEventListener("click", () => runInstall(core, state));
+      install.addEventListener("click", () => runInstall(versionOf(core), state));
       install.hidden = arcade.length > 0;
       row.append(pick, install);
       const license = doc.createElement("p");
@@ -7779,7 +7843,7 @@ function initCoresPage(options = {}) {
       src.rel = "noopener";
       src.textContent = "source";
       license.append(src);
-      card.append(h, meta, biosLine, row, state, license);
+      card.append(h, meta, ...versions.length > 1 ? [versionRow, versionNote] : [], biosLine, row, state, license);
       els.cards.append(card);
       cardEls.set(core.id, {
         card,
@@ -7787,7 +7851,10 @@ function initCoresPage(options = {}) {
         install,
         pick,
         input,
-        available: arcade.length ? arcade.some((g) => releaseOf(arcadeReleaseId(g))?.available) : !!rel?.available
+        core,
+        showVersion,
+        versionSelect,
+        available: () => arcade.length ? arcade.some((g) => releaseOf(arcadeReleaseId(g))?.available) : !!releaseOf(versionOf(core).id)?.available
       });
     }
     updateButtons();
@@ -7795,14 +7862,23 @@ function initCoresPage(options = {}) {
   function updateButtons() {
     const haveIp = IPV4.test(ip());
     for (const [id, c] of cardEls) {
-      const isRunning = running?.id === id;
-      c.card.classList.toggle("is-running", isRunning);
-      c.install.disabled = busy || !haveIp || !c.available || isRunning;
-      c.install.textContent = isRunning ? "Running now" : "Switch to this system";
+      const isRunning = running?.id === versionOf(c.core).id;
+      c.card.classList.toggle("is-running", running?.id === id || running?.variantOf === id);
+      c.install.disabled = busy || !haveIp || !c.available() || isRunning;
+      c.install.textContent = isRunning ? "Running now" : c.core.variants ? "Switch to this version" : "Switch to this system";
+      c.versionSelect.disabled = busy;
       c.input.disabled = busy || !haveIp;
       c.pick.classList.toggle("is-disabled", busy || !haveIp);
     }
     els.check.disabled = busy || !haveIp;
+  }
+  function followRunning() {
+    if (!running || running.id === lastFound) return;
+    lastFound = running.id;
+    const c = cardEls.get(running.variantOf ?? running.id);
+    if (!c?.core.variants) return;
+    chosen.set(c.core.id, running.id);
+    c.showVersion();
   }
   async function checkBoard() {
     if (!IPV4.test(ip())) {
@@ -7825,6 +7901,7 @@ function initCoresPage(options = {}) {
         running = findCore(lastWrittenFor(ip()) ?? "") ?? null;
         setStatus(els.boardStatus, running ? `This FPGA-Companion doesn't say which core runs; this page last put ${running.name} on it.` : "This FPGA-Companion doesn't say which core runs. Update it, or switch to a system to be sure.");
       }
+      followRunning();
       if (!features.includes("rom-dir")) log("This FPGA-Companion saves every game to /roms/ (no per-system folders yet).");
       updateButtons();
       return text;
@@ -8016,7 +8093,7 @@ function initCoresPage(options = {}) {
     if (!needsSystemChoice(id)) {
       const core = id.candidates[0].core;
       setStatus(els.dropStatus, `${file.name}: ${core.name} (${id.candidates[0].reason}).`);
-      await runLoad(core, file, cardEls.get(core.id).state);
+      await runLoad(versionOf(core), file, cardEls.get(core.id).state);
       return;
     }
     setStatus(els.dropStatus, id.candidates.length === 1 ? `${file.name} might be for the ${id.candidates[0].core.name} (${id.candidates[0].reason}). Is it?` : `${file.name} could be for more than one system. Which one?`);
@@ -8026,7 +8103,7 @@ function initCoresPage(options = {}) {
       b.textContent = c.core.name;
       b.addEventListener("click", () => {
         els.choice.replaceChildren();
-        runLoad(c.core, file, cardEls.get(c.core.id).state);
+        runLoad(versionOf(c.core), file, cardEls.get(c.core.id).state);
       });
       els.choice.append(b);
     }

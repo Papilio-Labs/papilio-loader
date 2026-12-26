@@ -58,6 +58,7 @@ export function fetchTargets(catalog) {
       }
     } else {
       targets.push(core);
+      for (const v of core.variants ?? []) targets.push({ ...core, ...v }); // another build of the same core, with its own releases
     }
   }
   return targets;

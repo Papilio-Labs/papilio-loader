@@ -45,6 +45,20 @@ export interface ArcadeGameEntry {
   assetPattern: string;
 }
 
+/** Another build of the same system, e.g. one that uses a different memory chip. Released on its own tags. */
+export interface CoreVariant {
+  /** Its own id, also its key in cores-manifest.json. */
+  id: string;
+  /** Short text for the choice on the Cores page, e.g. "DDR3 (test version)". */
+  label: string;
+  tagPattern: string;
+  assetPattern: string;
+  /** Name in its menu XML: must differ from the main version, or the two can't be told apart on a board. */
+  xmlName: string;
+  /** Shown while this version is chosen. */
+  note?: string;
+}
+
 export interface CoreEntry {
   id: string;
   name: string;
@@ -64,6 +78,14 @@ export interface CoreEntry {
   license: string;
   /** May go on boards that are sold. False means download only. */
   preinstall: boolean;
+  /** Label of this version where there is a choice, e.g. "SDRAM". */
+  variantLabel?: string;
+  /** Other versions of this core. This entry is the default one. */
+  variants?: CoreVariant[];
+  /** Set on an entry made from a variant (coreVersions): id of the main entry. */
+  variantOf?: string;
+  /** Set on an entry made from a variant: the variant's note. */
+  variantNote?: string;
 }
 
 export interface CoreCatalog {
@@ -100,7 +122,38 @@ export function listCores(catalog: CoreCatalog = CORE_CATALOG): CoreEntry[] {
 }
 
 export function findCore(id: string, catalog: CoreCatalog = CORE_CATALOG): CoreEntry | undefined {
-  return catalog.cores.find((c) => c.id === id);
+  return allCoreVersions(catalog).find((c) => c.id === id);
+}
+
+/** The core and its other versions, each as an entry of its own (same system, games and BIOS; own releases and menu name). Default first. */
+export function coreVersions(core: CoreEntry): CoreEntry[] {
+  return [core, ...(core.variants ?? []).map((v) => ({
+    ...core,
+    id: v.id,
+    name: `${core.name}, ${v.label}`,
+    tagPattern: v.tagPattern,
+    assetPattern: v.assetPattern,
+    companion: { coreId: core.companion.coreId, xmlName: v.xmlName },
+    preinstall: false,
+    variantLabel: v.label,
+    variantOf: core.id,
+    variantNote: v.note,
+    variants: undefined,
+  }))];
+}
+
+export function allCoreVersions(catalog: CoreCatalog = CORE_CATALOG): CoreEntry[] {
+  return catalog.cores.flatMap(coreVersions);
+}
+
+/**
+ * The version of `core` to load a game into when nobody asked for a particular one: the one that is
+ * running if it is a version of this core, else `core` itself.
+ */
+export function runningVersionOf(core: CoreEntry, statusText: string, lastWrittenId?: string, catalog: CoreCatalog = CORE_CATALOG): CoreEntry {
+  const reported = parseRunningCore(statusText);
+  const running = reported ? matchRunningCore(reported, catalog) : lastWrittenId ? findCore(lastWrittenId, catalog) : undefined;
+  return running && running.variantOf === core.id ? running : core;
 }
 
 /** Every extension, lower case without the dot, that a core takes as a game. */
@@ -187,6 +240,15 @@ export function validateCatalog(catalog: CoreCatalog): string[] {
       xmlNames.add(g.xmlName.toLowerCase());
       try { new RegExp(g.assetPattern); } catch { problems.push(`${c.id}: bad pattern ${g.assetPattern}`); }
     }
+    for (const v of c.variants ?? []) {
+      if (!/^[a-z0-9]+$/.test(v.id)) problems.push(`${v.id}: id must be lower case letters and digits`);
+      if (ids.has(v.id)) problems.push(`${v.id}: duplicate id`);
+      ids.add(v.id);
+      if (!v.xmlName || v.xmlName.toLowerCase() === c.companion.xmlName?.toLowerCase()) problems.push(`${v.id}: needs a menu name of its own`);
+      for (const p of [v.tagPattern, v.assetPattern]) {
+        try { new RegExp(p); } catch { problems.push(`${v.id}: bad pattern ${p}`); }
+      }
+    }
     for (const b of c.bios) {
       if (b.store !== "flash" && !b.sdFile) problems.push(`${c.id}: BIOS ${b.slot} reads the SD card but names no sdFile`);
     }
@@ -243,7 +305,7 @@ export function matchRunningCore(running: RunningCore, catalog: CoreCatalog = CO
   if (running.name) {
     const arcade = matchRunningArcadeGame(running, catalog);
     if (arcade) return arcade.core;
-    const byName = catalog.cores.find((c) => c.companion.xmlName?.toLowerCase() === running.name!.toLowerCase());
+    const byName = allCoreVersions(catalog).find((c) => c.companion.xmlName?.toLowerCase() === running.name!.toLowerCase());
     if (byName) return byName;
   }
   if (running.coreId === 0) return undefined;

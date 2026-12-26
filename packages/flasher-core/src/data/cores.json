@@ -141,7 +141,18 @@
       ],
       "bios": [],
       "license": "GPL-3.0",
-      "preinstall": true
+      "preinstall": true,
+      "variantLabel": "SDRAM",
+      "variants": [
+        {
+          "id": "snesddr3",
+          "label": "DDR3 (test version)",
+          "tagPattern": "-ddr3(-|$)",
+          "assetPattern": "snes_ddr3\\.bin$",
+          "xmlName": "SNES-DDR3",
+          "note": "Test version: runs from the Tang module's DDR3 memory instead of the SDRAM chip. Same games, same menu. Please report games that hang, glitch or sound wrong, and say which version you used."
+        }
+      ]
     },
     {
       "id": "pce",

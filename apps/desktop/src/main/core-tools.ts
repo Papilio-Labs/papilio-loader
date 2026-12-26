@@ -14,6 +14,7 @@ import { z } from "zod";
 import { postRomLoad } from "./board-tools.js";
 import {
   CORE_CATALOG,
+  allCoreVersions,
   OTA_PORT,
   checkRunningCore,
   fetchDeviceStatusText,
@@ -28,6 +29,7 @@ import {
   installCoreOverWifi,
   loadGame,
   matchRunningCore,
+  runningVersionOf,
   parseCompanionFeatures,
   parseRunningCore,
   pickCoreRelease,
@@ -80,6 +82,7 @@ function coreSummary(core: CoreEntry) {
     sd_folder: `/roms/${core.romDir}/`,
     bios: core.bios.map((b) => ({ needed: b.required, where: b.store, slot: b.slot, sd_file: b.sdFile, free_alternative: b.free, note: b.note })),
     ...(core.arcade ? { arcade_games: arcadeGames(core).map((g) => ({ id: g.id, name: g.name, rom_file: `/roms/${core.romDir}/${g.id}.rom` })), note: "Give load_game the game's MAME zip (and extra_files for sets split over several zips, e.g. Galaga's namco51.zip and namco54.zip)." } : {}),
+    ...(core.variants ? { default_version: core.variantLabel, other_versions: core.variants.map((v) => ({ id: v.id, label: v.label, note: v.note })) } : {}),
     license: core.license,
     download_only: !core.preinstall,
   };
@@ -87,7 +90,7 @@ function coreSummary(core: CoreEntry) {
 
 export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
   const fetchFn = deps.fetchFn ?? fetch;
-  const coreIds = CORE_CATALOG.cores.map((c) => c.id) as [string, ...string[]];
+  const coreIds = allCoreVersions().map((c) => c.id) as [string, ...string[]];
 
   async function loadArcadeFromZips(a: { ip: string; files: string[]; gameId?: string; replaceExisting: boolean; allowSwitch: boolean; httpPort: number }) {
     const core = findCore("arcade")!;
@@ -230,7 +233,9 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
           if (needsSystemChoice(id)) {
             return fail(`${fileName} could be for ${id.candidates.map((c) => c.core.id).join(" or ")}, and the file alone doesn't settle it. Ask the user which system, then call again with core=.`);
           }
-          core = id.candidates[0].core;
+          // A game for a system that has more than one core version goes to the version that is already running.
+          const status = await fetchDeviceStatusText(ip, http_port, 3000).catch(() => "");
+          core = runningVersionOf(id.candidates[0].core, status, lastWritten.get(ip));
         }
         const target = core;
         const steps: string[] = [];

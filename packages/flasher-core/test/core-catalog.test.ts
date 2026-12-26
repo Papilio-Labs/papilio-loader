@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   CORE_CATALOG,
+  allCoreVersions,
+  coreVersions,
+  runningVersionOf,
   checkRunningCore,
   findCore,
   gameExtensions,
@@ -39,7 +42,7 @@ describe("cores.json", () => {
 
   it("gives every core a Companion identity that can be told apart", () => {
     const seen = new Set<string>();
-    for (const c of CORE_CATALOG.cores) {
+    for (const c of allCoreVersions()) {
       const key = c.companion.xmlName ? `xml:${c.companion.xmlName.toLowerCase()}` : `id:${c.companion.coreId}`;
       expect(seen.has(key), key).toBe(false);
       seen.add(key);
@@ -95,6 +98,38 @@ describe("matchRunningCore", () => {
   it("uses the core ID for built-in menu cores", () => {
     expect(matchRunningCore({ coreId: 7 })?.id).toBe("nes");
     expect(matchRunningCore({ coreId: 2 })?.id).toBe("c64");
+  });
+});
+
+describe("core versions (SDRAM or DDR3)", () => {
+  const snes = findCore("snes")!, ddr3 = findCore("snesddr3")!;
+  const on = (name: string) => status(`PAPILIO_CORE id=0 name=${name} version=1`);
+
+  it("keeps the main entry first and the default", () => {
+    expect(coreVersions(snes).map((c) => c.id)).toEqual(["snes", "snesddr3"]);
+    expect(ddr3).toMatchObject({ variantOf: "snes", romDir: "snes", preinstall: false });
+    expect(coreVersions(findCore("nes")!).length).toBe(1);
+  });
+
+  it("never lets a release of one version count as the other", () => {
+    const tag = "v0.2.0-ddr3-beta.1";
+    expect(new RegExp(ddr3.tagPattern).test(tag)).toBe(true);
+    expect(new RegExp(snes.tagPattern).test(tag)).toBe(false);
+    expect(new RegExp(ddr3.tagPattern).test("v0.1-retrocade")).toBe(false);
+  });
+
+  it("tells them apart on the board and asks before replacing one with the other", () => {
+    expect(matchRunningCore({ coreId: 0, name: "SNES-DDR3" })?.id).toBe("snesddr3");
+    expect(checkRunningCore(on("SNES-DDR3"), ddr3).state).toBe("running");
+    expect(checkRunningCore(on("SNES-DDR3"), snes).state).toBe("other");
+    expect(checkRunningCore(on("SNES"), ddr3).state).toBe("other");
+  });
+
+  it("loads a game into the version that is running, else into the default", () => {
+    expect(runningVersionOf(snes, on("SNES-DDR3")).id).toBe("snesddr3");
+    expect(runningVersionOf(snes, on("SNES")).id).toBe("snes");
+    expect(runningVersionOf(snes, on("NanoMac")).id).toBe("snes");
+    expect(runningVersionOf(snes, STATUS_OLD, "snesddr3").id).toBe("snesddr3");
   });
 });
 
