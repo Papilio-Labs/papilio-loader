@@ -150,7 +150,7 @@
           "tagPattern": "-ddr3(-|$)",
           "assetPattern": "snes_ddr3\\.bin$",
           "xmlName": "SNES-DDR3",
-          "note": "Test version: runs from the Tang module's DDR3 memory instead of the SDRAM chip. Same games, same menu. Please report games that hang, glitch or sound wrong, and say which version you used."
+          "note": "Test version: runs from the Tang module's DDR3 memory instead of the SDRAM chip. Same games, same menu. If a game hangs, glitches or sounds wrong, try it on the SDRAM version too and tell us at community.papilioworks.com."
         }
       ]
     },
