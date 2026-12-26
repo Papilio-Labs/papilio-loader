@@ -5601,6 +5601,21 @@ var cores_default = {
       preinstall: true
     },
     {
+      id: "megadrive",
+      name: "Sega Mega Drive / Genesis",
+      repo: "Papilio-Retrocade/MegaDriveNano",
+      tagPattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+      assetPattern: "megadrive_retrocade\\.bin$",
+      companion: { coreId: 0, xmlName: "MegaDrive" },
+      romDir: "megadrive",
+      games: [
+        { ext: ["md", "gen"], kind: "cartridge", label: "Cartridge" }
+      ],
+      bios: [],
+      license: "GPL-3.0",
+      preinstall: true
+    },
+    {
       id: "nes",
       name: "Nintendo (NES)",
       repo: "Papilio-Retrocade/nestang",
