@@ -30,6 +30,7 @@ See [DESKTOP_APP.md](documentation/DESKTOP_APP.md) for installation and usage in
   - Discover OTA-capable devices on local network
   - Flash ESP32 firmware and FPGA bitstreams wirelessly
   - Supports devices with HTTP OTA endpoints (port 3232)
+- **Cores and games (WiFi)**: the Cores page and the MCP `load_game` tool put a Retrocade core on the board and load a game from this computer. Games for every core can stay zipped (`.zip`, plus `.gz` and Amiga `.adz`): the game inside is unpacked in the Loader, checked like a loose file, and only the unpacked game goes to the board. A zip with several disks of one game loads all of them (Disk 1 inserted, the rest saved in `/roms/<core>/` to swap in the OSD; needs FPGA-Companion with per-core folders). A zip with several games lists them (MCP: pass `inner_file`). Limits: 64 MB per unpacked file, 256 MB per zip; unzip bigger ones first. Arcade games are MAME zips as before.
 - **MCP integration**: Available in the Electron app and through the separate Python package
 - **Python REST API**: FastAPI-based interface provided by the Python package
 - **Saved Files Library**: Save frequently-used firmware files with descriptions for easy reuse

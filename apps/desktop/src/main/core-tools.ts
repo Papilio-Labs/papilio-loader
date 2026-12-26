@@ -22,6 +22,10 @@ import {
   gameExtensions,
   identifyGame,
   identifyArcadeZips,
+  identifyZip,
+  identifyGzip,
+  archiveKind,
+  type ZipIdentity,
   needsSystemChoice,
   loadArcadeGame,
   arcadeGames,
@@ -81,7 +85,7 @@ function coreSummary(core: CoreEntry) {
     game_extensions: gameExtensions(core),
     sd_folder: `/roms/${core.romDir}/`,
     bios: core.bios.map((b) => ({ needed: b.required, where: b.store, slot: b.slot, sd_file: b.sdFile, free_alternative: b.free, note: b.note })),
-    ...(core.arcade ? { arcade_games: arcadeGames(core).map((g) => ({ id: g.id, name: g.name, rom_file: `/roms/${core.romDir}/${g.id}.rom` })), note: "Give load_game the game's MAME zip (and extra_files for sets split over several zips, e.g. Galaga's namco51.zip and namco54.zip)." } : {}),
+    ...(core.arcade ? { arcade_games: arcadeGames(core).map((g) => ({ id: g.id, name: g.name, rom_file: `/roms/${core.romDir}/${g.id}.rom` })), note: "Give load_game the game's MAME zip (and extra_files for sets split over several zips, e.g. Galaga's namco51.zip and namco54.zip)." } : { note: "load_game also takes this core's games zipped (.zip, and .gz/.adz for Amiga disks): the game inside is unpacked and loaded." }),
     ...(core.variants ? { default_version: core.variantLabel, other_versions: core.variants.map((v) => ({ id: v.id, label: v.label, note: v.note })) } : {}),
     license: core.license,
     download_only: !core.preinstall,
@@ -144,7 +148,7 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
 
   server.tool(
     "list_cores",
-    "List the Papilio Retrocade cores the Loader can put on a board: id, system name, game file extensions, the SD folder games go to (/roms/<core>/), BIOS needs (owner-supplied; flash slot or SD file) and licence.",
+    "List the Papilio Retrocade cores the Loader can put on a board: id, system name, game file extensions (the games can also be zipped: .zip, and .gz/.adz), the SD folder games go to (/roms/<core>/), BIOS needs (owner-supplied; flash slot or SD file) and licence.",
     {},
     async () => text({ cores: CORE_CATALOG.cores.map(coreSummary) })
   );
@@ -203,28 +207,135 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
     }
   );
 
+  /** Put a game file (already unpacked) on the board through loadGame: shared by plain files, zips and gzips. */
+  async function loadOnBoard(a: {
+    ip: string; httpPort: number; allowSwitch: boolean; core: CoreEntry; fileName: string; data: Uint8Array;
+    extraDisks?: { fileName: string; data: Uint8Array }[]; source?: string;
+  }) {
+    const { ip, httpPort: http_port, core: target } = a;
+    const steps: string[] = [];
+    let blocked: string | null = null;
+    const result = await loadGame({
+      core: target,
+      fileName: a.fileName,
+      data: a.data,
+      extraDisks: a.extraDisks,
+      lastWrittenId: lastWritten.get(ip),
+      onStatus: (t) => steps.push(t),
+      confirmCoreSwitch: async (from) => {
+        if (a.allowSwitch) return true;
+        blocked = from.state === "other" ? (from.core?.name ?? from.running.name ?? `core ID ${from.running.coreId}`) : "an unknown core";
+        return false;
+      },
+      board: {
+        status: () => fetchDeviceStatusText(ip, http_port, 3000),
+        installCore: async (c) => {
+          const { bitstream } = await downloadCore(c, fetchFn);
+          await installCoreOverWifi({ ip, bitstream, poster: deps.poster, port: http_port, onStatus: (t) => steps.push(t) });
+          lastWritten.set(ip, c.id);
+        },
+        romExists: (dir, name) => romExistsOta(ip, dir, name, http_port),
+        hideOsd: () => hideOsdOta(ip, http_port),
+        // postRomLoad sizes its timeout to the board's ~23 KB/s SD writes.
+        upload: (dir, name, bytes, o) => postRomLoad({ ip, port: http_port, name, data: bytes as Uint8Array<ArrayBuffer>, dir, insert: o?.insert !== false, run: o?.insert !== false }),
+      },
+    }).catch((error) => {
+      if (error instanceof LoadGameStopped && error.reason === "cancelled" && blocked) return null;
+      throw error;
+    });
+    if (!result) {
+      return text({ success: false, changed: false, needs_core_switch: true, running: blocked, core: target.id,
+        note: `${target.name} isn't running (${blocked} is). Call again with allow_core_switch=true once the user agrees to replace it.` });
+    }
+    return text({
+      success: true, core: target.name, core_installed: result.coreInstalled,
+      file: a.fileName, ...(a.source ? { from_zip: a.source } : {}),
+      saved_as: `/roms/${target.romDir}/${result.storedName}`,
+      ...(result.extraStored ? { other_disks_saved_as: result.extraStored.map((n) => `/roms/${target.romDir}/${n}`) } : {}),
+      bytes: a.data.length, notes: result.notes, steps, board_reply: result.reply.trim(),
+    });
+  }
+
+  /** Which core a zipped or gzipped game goes to; a string is the reason it can't be decided. */
+  function coreForArchived(id: ZipIdentity, coreId: string | undefined, ip: string, httpPort: number): Promise<CoreEntry | string> {
+    return (async () => {
+      const wanted = coreId ? findCore(coreId) : undefined;
+      const wantedBase = wanted ? (wanted.variantOf ?? wanted.id) : undefined;
+      if (id.kind === "disks") {
+        if (wantedBase && wantedBase !== id.core.id) return `This zip holds ${id.core.name} disks, not ${wanted!.name}. Call again without core=, or with core=${id.core.id}.`;
+        return wanted ?? runningVersionOf(id.core, await fetchDeviceStatusText(ip, httpPort, 3000).catch(() => ""), lastWritten.get(ip));
+      }
+      if (id.kind !== "game" || id.identity.kind !== "game") return "Not a game.";
+      const cands = id.identity.candidates;
+      if (wanted) {
+        if (!cands.some((c) => c.core.id === wantedBase)) return `${id.innerName} is for ${cands.map((c) => c.core.name).join(" or ")}, not ${wanted.name}. Call again without core=, or with core=${cands[0].core.id}.`;
+        return wanted;
+      }
+      if (needsSystemChoice(id.identity)) {
+        return `${id.innerName} could be for ${cands.map((c) => c.core.id).join(" or ")}, and the file alone doesn't settle it. Ask the user which system, then call again with core=.`;
+      }
+      return runningVersionOf(cands[0].core, await fetchDeviceStatusText(ip, httpPort, 3000).catch(() => ""), lastWritten.get(ip));
+    })();
+  }
+
   server.tool(
     "load_game",
-    "Load a game from this computer onto the board: works out the system from the file (or use core=), puts that core on first if another is running (only with allow_core_switch=true), checks its BIOS, then uploads the game to /roms/<core>/ on the SD card and inserts it. Game and BIOS files are the user's own; they go only to the board.",
+    "Load a game from this computer onto the board: works out the system from the file (or use core=), puts that core on first if another is running (only with allow_core_switch=true), checks its BIOS, then uploads the game to /roms/<core>/ on the SD card and inserts it. Games can be zipped for every core (.zip; .gz and Amiga .adz too): the game inside is unpacked here, its header checked like a loose file, and only the unpacked game goes to the board. A zip with several disks of one game (Disk 1, Disk 2...) loads all of them with Disk 1 inserted and the rest saved for swapping in the OSD; a zip with several different games lists them and needs inner_file= to pick one. Arcade games are MAME zips. Game and BIOS files are the user's own; they go only to the board.",
     {
       ip: z.string().regex(IPV4, "Expected an IPv4 address such as 10.0.4.21"),
       file_path: z.string().min(1),
       core: z.enum(coreIds).optional().describe("Which system the game is for. Omit to detect it from the file."),
+      inner_file: z.string().optional().describe("Zips only: the path of the game inside the zip, when the zip holds several games (the answer to a first call lists them)."),
       extra_files: z.array(z.string().min(1)).optional().describe("Arcade only: more MAME zips of the same game (Galaga also needs namco51.zip and namco54.zip)."),
       game: z.string().optional().describe("Arcade only: the game id (e.g. pacman) when the zips fit more than one game."),
       replace_existing: z.boolean().default(false).describe("Arcade only: send the .rom again even if /roms/arcade/<game>.rom is already on the card."),
       allow_core_switch: z.boolean().default(false),
       http_port: z.number().int().min(1).max(65535).default(OTA_PORT),
     },
-    async ({ ip, file_path, core: coreId, extra_files, game: gameId, replace_existing, allow_core_switch, http_port }) => {
+    async ({ ip, file_path, core: coreId, inner_file, extra_files, game: gameId, replace_existing, allow_core_switch, http_port }) => {
       try {
         const info = await stat(file_path);
         if (!info.isFile() || info.size === 0) throw new Error(`${file_path} is not a non-empty file.`);
         const data = new Uint8Array(await readFile(file_path));
         const fileName = path.basename(file_path);
-        if (coreId === "arcade" || (!coreId && /\.zip$/i.test(fileName))) {
-          return await loadArcadeFromZips({ ip, files: [file_path, ...(extra_files ?? [])], gameId, replaceExisting: replace_existing, allowSwitch: allow_core_switch, httpPort: http_port });
+        const arcadeArgs = { ip, files: [file_path, ...(extra_files ?? [])], gameId, replaceExisting: replace_existing, allowSwitch: allow_core_switch, httpPort: http_port };
+        if (coreId === "arcade") return await loadArcadeFromZips(arcadeArgs);
+
+        const archive = archiveKind(fileName);
+        if (archive) {
+          let id: ZipIdentity;
+          if (archive === "gzip") {
+            id = await identifyGzip(fileName, data);
+          } else {
+            const zips: ZipFile[] = [];
+            for (const f of [file_path, ...(extra_files ?? [])]) {
+              const bytes = f === file_path ? data : new Uint8Array(await readFile(f));
+              try { zips.push(readZip(bytes)); } catch (e) { throw new Error(`${path.basename(f)}: ${e instanceof Error ? e.message : e}`); }
+            }
+            id = await identifyZip(fileName, zips, { innerFile: inner_file });
+          }
+          if (id.kind === "arcade") {
+            if (coreId) return fail(`${fileName} holds an arcade game, not ${findCore(coreId)?.name ?? coreId}. Call again without core=.`, { ip, file_path });
+            return await loadArcadeFromZips(arcadeArgs);
+          }
+          if (id.kind === "unknown") return fail(id.reason, { ip, file_path });
+          if (id.kind === "bios") return fail(`${id.innerName} in ${fileName} is a system ROM (${id.rom.label}), not a game. Install it with the BIOS / System ROMs tools.`, { ip, file_path });
+          if (id.kind === "choose") {
+            return fail(id.reason, {
+              ip, file_path, needs_inner_file: true,
+              files: id.options.map((o) => ({ inner_file: o.entry, bytes: o.size, systems: o.coreIds })),
+              note: "Ask the user which one, then call again with inner_file=.",
+            });
+          }
+          const target = await coreForArchived(id, coreId, ip, http_port);
+          if (typeof target === "string") return fail(target, { ip, file_path });
+          if (id.kind === "disks") {
+            const [d1, ...rest] = id.disks;
+            return await loadOnBoard({ ip, httpPort: http_port, allowSwitch: allow_core_switch, core: target, fileName: path.basename(d1.innerName), data: d1.data, extraDisks: rest.map((d) => ({ fileName: path.basename(d.innerName), data: d.data })), source: fileName });
+          }
+          return await loadOnBoard({ ip, httpPort: http_port, allowSwitch: allow_core_switch, core: target, fileName: path.basename(id.innerName), data: id.data, source: fileName });
         }
+
         let core = coreId ? findCore(coreId) : undefined;
         if (!core) {
           const id = identifyGame(fileName, data);
@@ -237,41 +348,7 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
           const status = await fetchDeviceStatusText(ip, http_port, 3000).catch(() => "");
           core = runningVersionOf(id.candidates[0].core, status, lastWritten.get(ip));
         }
-        const target = core;
-        const steps: string[] = [];
-        let blocked: string | null = null;
-        const result = await loadGame({
-          core: target,
-          fileName,
-          data,
-          lastWrittenId: lastWritten.get(ip),
-          onStatus: (t) => steps.push(t),
-          confirmCoreSwitch: async (from) => {
-            if (allow_core_switch) return true;
-            blocked = from.state === "other" ? (from.core?.name ?? from.running.name ?? `core ID ${from.running.coreId}`) : "an unknown core";
-            return false;
-          },
-          board: {
-            status: () => fetchDeviceStatusText(ip, http_port, 3000),
-            installCore: async (c) => {
-              const { bitstream } = await downloadCore(c, fetchFn);
-              await installCoreOverWifi({ ip, bitstream, poster: deps.poster, port: http_port, onStatus: (t) => steps.push(t) });
-              lastWritten.set(ip, c.id);
-            },
-            romExists: (dir, name) => romExistsOta(ip, dir, name, http_port),
-            hideOsd: () => hideOsdOta(ip, http_port),
-            // postRomLoad sizes its timeout to the board's ~23 KB/s SD writes.
-            upload: (dir, name, bytes) => postRomLoad({ ip, port: http_port, name, data: bytes as Uint8Array<ArrayBuffer>, dir, insert: true, run: true }),
-          },
-        }).catch((error) => {
-          if (error instanceof LoadGameStopped && error.reason === "cancelled" && blocked) return null;
-          throw error;
-        });
-        if (!result) {
-          return text({ success: false, changed: false, needs_core_switch: true, running: blocked, core: target.id,
-            note: `${target.name} isn't running (${blocked} is). Call again with allow_core_switch=true once the user agrees to replace it.` });
-        }
-        return text({ success: true, core: target.name, core_installed: result.coreInstalled, file: fileName, saved_as: `/roms/${target.romDir}/${result.storedName}`, bytes: data.length, notes: result.notes, steps, board_reply: result.reply.trim() });
+        return await loadOnBoard({ ip, httpPort: http_port, allowSwitch: allow_core_switch, core, fileName, data });
       } catch (error) {
         return fail(error instanceof Error ? error.message : String(error), { ip, file_path });
       }

@@ -3,7 +3,7 @@
 // FPGA-Companion. Works over WiFi only (ROM uploads need Companion's HTTP
 // server). Board access is passed in, so the web page, the desktop app and
 // the MCP tools share this logic and tests can fake the board.
-import { arcadeGameCore, arcadeRecipe, checkRunningArcadeGame, checkRunningCore, type ArcadeGameEntry, type CoreEntry, type CoreRelease, type CoreCheck } from "./core-catalog.js";
+import { arcadeGameCore, arcadeRecipe, checkRunningArcadeGame, checkRunningCore, parseCompanionFeatures, type ArcadeGameEntry, type CoreEntry, type CoreRelease, type CoreCheck } from "./core-catalog.js";
 import { buildArcadeRom, type ZipFile } from "./arcade-rom.js";
 import { classifyStatusResponseText } from "./device-status.js";
 import { detectBinaryImageType } from "./image-type.js";
@@ -98,8 +98,8 @@ export interface BoardAccess {
   installCore(core: CoreEntry): Promise<void>;
   /** True/false when Companion can say whether /roms/<dir>/<name> exists; null when it can't (older builds). */
   romExists(dir: string, name: string): Promise<boolean | null>;
-  /** Upload the game into /roms/<dir>/ and insert it. Returns Companion's reply. */
-  upload(dir: string, name: string, data: Uint8Array): Promise<string>;
+  /** Upload the game into /roms/<dir>/ and insert it (insert: false only saves it). Returns Companion's reply. */
+  upload(dir: string, name: string, data: Uint8Array, options?: { insert?: boolean }): Promise<string>;
   /**
    * Close FPGA-Companion's OSD menu. Companion saves an upload but skips inserting it while the menu is
    * open, and a freshly switched core comes up with it open. Best effort: errors are ignored.
@@ -111,6 +111,13 @@ export interface LoadGameOptions {
   core: CoreEntry;
   fileName: string;
   data: Uint8Array;
+  /**
+   * The other disks of a multi-disk game (Disk 2, 3, ...), in order. `fileName`/`data` is Disk 1, which is
+   * inserted last so it is the one in the drive. They are saved with insert=0 into the core's folder,
+   * where the OSD file browser finds them for swapping. Needs a Companion that saves into per-core folders
+   * ("rom-dir"); on an older one only Disk 1 is loaded and a note says so.
+   */
+  extraDisks?: { fileName: string; data: Uint8Array }[];
   board: BoardAccess;
   /** Core id this Loader last wrote to the board, for Companion builds that don't report the core. */
   lastWrittenId?: string;
@@ -128,6 +135,8 @@ export interface LoadGameResult {
   reply: string;
   /** Name the game was saved under in /roms/<core>/ (unsafe characters become "_"). */
   storedName: string;
+  /** Names of the other disks saved next to it (multi-disk games), in disk order. */
+  extraStored?: string[];
   /** False when the file was already on the SD card and was not sent again (arcade games). */
   uploaded?: boolean;
 }
@@ -159,7 +168,8 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
   }
 
   say("Checking which core is on the board…");
-  const check = checkRunningCore(await board.status(), core, opts.lastWrittenId);
+  const statusText = await board.status();
+  const check = checkRunningCore(statusText, core, opts.lastWrittenId);
   let coreInstalled = false;
   if (check.state !== "running") {
     if (!(await opts.confirmCoreSwitch(check, core))) throw new LoadGameStopped("Nothing was changed.", "cancelled");
@@ -170,22 +180,43 @@ export async function loadGame(opts: LoadGameOptions): Promise<LoadGameResult> {
 
   if (board.hideOsd) await board.hideOsd().catch(() => {});
   const storedName = sdSafeFileName(opts.fileName);
-  say(`Uploading ${opts.fileName}…`);
-  let reply: string;
-  try {
-    reply = await board.upload(core.romDir, storedName, opts.data);
-  } catch (err) {
-    // Right after a core switch Companion can still be busy mounting the SD
-    // card and drop the first upload ("fetch failed" on the bench). Wait,
-    // close the OSD again and send it once more; a second failure is real.
-    if (!coreInstalled) throw err;
-    say("The board was still starting the new core, so I'm sending the game again…");
-    await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 5000));
-    if (board.hideOsd) await board.hideOsd().catch(() => {});
-    reply = await board.upload(core.romDir, storedName, opts.data);
+  let extras = opts.extraDisks ?? [];
+  if (extras.length && !parseCompanionFeatures(statusText).includes("rom-dir")) {
+    notes.push(`This FPGA-Companion can't save more than one disk in the ${core.name} folder, so only Disk 1 (${opts.fileName}) was loaded. Update FPGA-Companion to load all ${extras.length + 1} disks.`);
+    extras = [];
   }
+
+  // Companion can take a failed upload right after a core switch (still mounting the SD card):
+  // wait, close the OSD again and send the first upload once more; a second failure is real.
+  let first = true;
+  const put = (name: string, data: Uint8Array, insert: boolean) =>
+    insert ? board.upload(core.romDir, name, data) : board.upload(core.romDir, name, data, { insert: false });
+  const send = async (label: string, name: string, data: Uint8Array, insert: boolean): Promise<string> => {
+    say(`Uploading ${label}…`);
+    try {
+      return await put(name, data, insert);
+    } catch (err) {
+      if (!coreInstalled || !first) throw err;
+      say("The board was still starting the new core, so I'm sending the game again…");
+      await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 5000));
+      if (board.hideOsd) await board.hideOsd().catch(() => {});
+      return await put(name, data, insert);
+    } finally {
+      first = false;
+    }
+  };
+
+  // Disks 2.. are only saved; Disk 1 goes last and is inserted.
+  const extraStored: string[] = [];
+  for (let i = 0; i < extras.length; i++) {
+    const name = sdSafeFileName(extras[i].fileName);
+    await send(`${extras[i].fileName} (disk ${i + 2} of ${extras.length + 1})`, name, extras[i].data, false);
+    extraStored.push(name);
+  }
+  const reply = await send(extras.length ? `${opts.fileName} (disk 1 of ${extras.length + 1})` : opts.fileName, storedName, opts.data, true);
+  if (extraStored.length) notes.push(`Disks 2 to ${extraStored.length + 1} are in /roms/${core.romDir}/ on the SD card; swap with the OSD file browser.`);
   if (!coreInstalled && core.swapNote) notes.unshift(core.swapNote);
-  return { coreInstalled, notes, reply, storedName };
+  return { coreInstalled, notes, reply, storedName, ...(extraStored.length ? { extraStored } : {}) };
 }
 
 // ---------------------------------------------------------------------------

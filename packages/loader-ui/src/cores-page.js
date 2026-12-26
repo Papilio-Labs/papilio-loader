@@ -15,6 +15,9 @@ import {
   checkRunningCore,
   coreVersions,
   identifyArcadeZips,
+  identifyZip,
+  identifyGzip,
+  archiveKind,
   loadArcadeGame,
   matchRunningArcadeGame,
   readZip,
@@ -94,6 +97,7 @@ export function initCoresPage(options = {}) {
     els.log.scrollTop = els.log.scrollHeight;
   };
 
+  const choiceFor = (coreId) => cardEls.get(coreId)?.choiceEl ?? els.choice;
   const releaseOf = (id) => manifest.cores.find((c) => c.id === id);
   const ip = () => els.ip.value.trim();
   /** The version of a core that its card is set to: the core itself unless another one was chosen. */
@@ -168,6 +172,8 @@ export function initCoresPage(options = {}) {
 
       const state = doc.createElement("p");
       state.className = "flash-status";
+      const choiceEl = doc.createElement("div");
+      choiceEl.className = "flash-row";
 
       const row = doc.createElement("div");
       row.className = "flash-row";
@@ -175,7 +181,8 @@ export function initCoresPage(options = {}) {
       pick.className = "btn btn-primary file-picker";
       const input = doc.createElement("input");
       input.type = "file";
-      input.accept = gameExtensions(core).map((e) => `.${e}`).join(",");
+      // Every system's games can also come zipped (and Amiga .adz / .gz): the game inside is unpacked here.
+      input.accept = [...gameExtensions(core).map((e) => `.${e}`), ...(arcade.length ? [] : [".zip", ".gz", ".adz"])].join(",");
       input.hidden = true;
       input.multiple = arcade.length > 0;
       pick.append(input, "Load a game");
@@ -183,7 +190,9 @@ export function initCoresPage(options = {}) {
         const files = [...(input.files ?? [])];
         input.value = "";
         if (!files.length) return;
-        if (arcade.length) runLoadArcade(files, state); else runLoad(versionOf(core), files[0], state);
+        if (arcade.length) runLoadArcade(files, state);
+        else if (archiveKind(files[0].name)) runArchive(files, { card: core, statusEl: state, choiceEl: choiceFor(core.id) });
+        else runLoad(versionOf(core), files[0], state);
       });
       const install = doc.createElement("button");
       install.className = "btn btn-outline";
@@ -202,9 +211,9 @@ export function initCoresPage(options = {}) {
       src.textContent = "source";
       license.append(src);
 
-      card.append(h, meta, ...(versions.length > 1 ? [versionRow, versionNote] : []), biosLine, row, state, license);
+      card.append(h, meta, ...(versions.length > 1 ? [versionRow, versionNote] : []), biosLine, row, state, choiceEl, license);
       els.cards.append(card);
-      cardEls.set(core.id, { card, state, install, pick, input, core, showVersion, versionSelect,
+      cardEls.set(core.id, { card, state, choiceEl, install, pick, input, core, showVersion, versionSelect,
         available: () => arcade.length ? arcade.some((g) => releaseOf(arcadeReleaseId(g))?.available) : !!releaseOf(versionOf(core).id)?.available });
     }
     updateButtons();
@@ -302,8 +311,8 @@ export function initCoresPage(options = {}) {
       },
       romExists: (dir, name) => romExistsOta(ip(), dir, name),
       hideOsd: () => hideOsdOta(ip()),
-      upload: (dir, name, data) => uploadRomOta(poster, ip(), name, data, (done, total) =>
-        setStatus(state, `Uploading ${name}… ${Math.round((done / total) * 100)}%`), OTA_PORT, { dir }),
+      upload: (dir, name, data, o) => uploadRomOta(poster, ip(), name, data, (done, total) =>
+        setStatus(state, `Uploading ${name}… ${Math.round((done / total) * 100)}%`), OTA_PORT, { dir, insert: o?.insert }),
     };
   }
 
@@ -315,18 +324,29 @@ export function initCoresPage(options = {}) {
   async function runLoad(core, file, state) {
     if (busy) return;
     if (!IPV4.test(ip())) { setStatus(state, "Enter the board's IP address at the top first.", "error"); return; }
+    return runLoadBytes(core, file.name, new Uint8Array(await file.arrayBuffer()), state);
+  }
+
+  /**
+   * Load one game's bytes (read from a file, or unpacked from a zip). `extraDisks` are Disk 2.. of a
+   * multi-disk zip; `source` names the zip the game came out of.
+   */
+  async function runLoadBytes(core, fileName, data, state, { extraDisks, source } = {}) {
+    if (busy) return;
+    if (!IPV4.test(ip())) { setStatus(state, "Enter the board's IP address at the top first.", "error"); return; }
     busy = true; updateButtons();
+    const label = `${fileName}${source ? ` (from ${source})` : ""}`;
     try {
-      const data = new Uint8Array(await file.arrayBuffer());
       const result = await loadGame({
-        core, fileName: file.name, data,
+        core, fileName, data, extraDisks,
         board: boardAccess(state),
         lastWrittenId: lastWrittenFor(ip()),
         confirmCoreSwitch: confirmSwitch,
         onStatus: (t) => { setStatus(state, t); log(`${core.name}: ${t}`); },
       });
       for (const n of result.notes) log(`${core.name}: ${n}`);
-      setStatus(state, `${file.name} is loaded${result.coreInstalled ? ` on the new ${core.name} core` : ""}.${result.notes.length ? ` ${result.notes[0]}` : ""}`, "ok");
+      const disks = result.extraStored?.length ? `, with ${result.extraStored.length + 1} disks on the card` : "";
+      setStatus(state, `${label} is loaded${result.coreInstalled ? ` on the new ${core.name} core` : ""}${disks}.${result.notes.length ? ` ${result.notes[0]}` : ""}`, "ok");
       log(`${core.name}: ${result.reply.trim()}`);
     } catch (err) {
       const msg = err instanceof LoadGameStopped ? err.message : `That didn't work: ${err.message}`;
@@ -336,6 +356,93 @@ export function initCoresPage(options = {}) {
       busy = false;
       await checkBoard();
     }
+  }
+
+  /**
+   * A zip (or .gz / .adz) dropped on the page or on a system's card: find the game inside, then load it.
+   * ctx.card is the system whose card it was picked on (null for the drop zone), ctx.statusEl where
+   * to say things, ctx.choiceEl where pick buttons go, ctx.innerFile the file chosen from a list.
+   */
+  async function runArchive(files, ctx) {
+    if (busy) return;
+    const say = (t, kind) => setStatus(ctx.statusEl, t, kind);
+    ctx.choiceEl.replaceChildren();
+    const button = (text, onClick) => {
+      const b = doc.createElement("button");
+      b.className = "btn btn-outline";
+      b.textContent = text;
+      b.addEventListener("click", () => { ctx.choiceEl.replaceChildren(); onClick(); });
+      ctx.choiceEl.append(b);
+    };
+    const first = files[0];
+    let id;
+    try {
+      if (archiveKind(first.name) === "gzip") {
+        id = await identifyGzip(first.name, new Uint8Array(await first.arrayBuffer()));
+      } else {
+        const zips = [];
+        for (const f of files) {
+          try { zips.push(readZip(new Uint8Array(await f.arrayBuffer()))); }
+          catch (err) { throw new Error(`${f.name}: ${err.message}`); }
+        }
+        id = await identifyZip(first.name, zips, { innerFile: ctx.innerFile });
+      }
+    } catch (err) {
+      say(`That didn't work: ${err.message}`, "error");
+      return;
+    }
+    const arcadeState = () => cardEls.get(CORE_CATALOG.cores.find((c) => c.arcade).id).state;
+    switch (id.kind) {
+      case "unknown": say(id.reason, "error"); return;
+      case "bios":
+        say(`${id.innerName} in ${first.name} looks like a system ROM (${id.rom.label}), not a game. Install it from BIOS / System ROMs on the Board Recovery page.`);
+        return;
+      case "arcade":
+        if (ctx.card && !ctx.card.arcade) {
+          say(`This zip holds an arcade game, not ${ctx.card.name}.`);
+          button("Load it as an arcade game", () => runLoadArcade(files, arcadeState()));
+        } else {
+          say(`${files.map((f) => f.name).join(", ")}: arcade game zip.`);
+          await runLoadArcade(files, arcadeState());
+        }
+        return;
+      case "choose":
+        say(id.reason);
+        for (const o of id.options) {
+          button(`${o.entry.split("/").pop()} (${Math.max(1, Math.round(o.size / 1024))} KB)`, () => runArchive(files, { ...ctx, innerFile: o.entry }));
+        }
+        return;
+    }
+    // One game, or the disks of one game.
+    const bytesOf = (g) => ({ fileName: g.innerName.split("/").pop(), data: g.data });
+    const go = async (core) => {
+      const state = cardEls.get(core.id).state;
+      if (ctx.statusEl !== state) say(`${first.name}: ${id.kind === "disks" ? `${id.disks.length} disks` : id.innerName} → ${core.name}.`);
+      if (id.kind === "disks") {
+        const [d1, ...rest] = id.disks.map(bytesOf);
+        await runLoadBytes(versionOf(core), d1.fileName, d1.data, state, { extraDisks: rest, source: first.name });
+      } else {
+        const g = bytesOf(id);
+        await runLoadBytes(versionOf(core), g.fileName, g.data, state, { source: first.name });
+      }
+    };
+    const proceed = (core) => {
+      if (ctx.card && core.id !== ctx.card.id) {
+        say(`This zip holds ${id.kind === "disks" ? `${core.name} disks` : `a ${core.name} game`} (${id.kind === "disks" ? id.disks[0].innerName : id.innerName}), not ${ctx.card.name}.`);
+        button(`Load it on ${core.name}`, () => go(core));
+      } else {
+        go(core);
+      }
+    };
+    if (id.kind === "disks") { proceed(id.core); return; }
+    if (needsSystemChoice(id.identity)) {
+      say(id.identity.candidates.length === 1
+        ? `${id.innerName} might be for the ${id.identity.candidates[0].core.name} (${id.identity.candidates[0].reason}). Is it?`
+        : `${id.innerName} could be for more than one system. Which one?`);
+      for (const c of id.identity.candidates) button(c.core.name, () => proceed(c.core));
+      return;
+    }
+    proceed(id.identity.candidates[0].core);
   }
 
   /** Arcade: one or more MAME zips in, /roms/arcade/<game>.rom out. */
@@ -410,10 +517,8 @@ export function initCoresPage(options = {}) {
   async function handleDropped(files) {
     els.choice.replaceChildren();
     const file = files[0];
-    if (files.every((f) => /\.zip$/i.test(f.name))) {
-      const arcadeCore = CORE_CATALOG.cores.find((c) => c.arcade);
-      setStatus(els.dropStatus, `${files.map((f) => f.name).join(", ")}: arcade game zip.`);
-      await runLoadArcade(files, cardEls.get(arcadeCore.id).state);
+    if (files.every((f) => archiveKind(f.name) === "zip") || (files.length === 1 && archiveKind(file.name))) {
+      await runArchive(files, { card: null, statusEl: els.dropStatus, choiceEl: els.choice });
       return;
     }
     const data = new Uint8Array(await file.arrayBuffer());

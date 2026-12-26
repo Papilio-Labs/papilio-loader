@@ -15,6 +15,8 @@ export * from "./gowin-fs.js";
 export * from "./system-roms.js";
 export * from "./rom-detect.js";
 export * from "./arcade-rom.js";
+export { gunzipData, isGzip, zipEntryProblem } from "./zip.js";
+export * from "./zip-game.js";
 export * from "./core-catalog.js";
 export * from "./game-detect.js";
 export * from "./game-load.js";

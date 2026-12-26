@@ -9,81 +9,10 @@
 // for needs no decompression; building the .rom inflates only the parts used.
 //
 // The catalog holds names, sizes and CRCs only. No ROM data is ever listed.
-import { crc32 } from "./nvs-image.js";
-
-export interface ZipEntry {
-  name: string;
-  crc32: number;
-  compressedSize: number;
-  size: number;
-  method: number;
-  /** Offset of the entry's local header. */
-  localOffset: number;
-}
-
-export interface ZipFile {
-  data: Uint8Array;
-  entries: ZipEntry[];
-}
-
-const u16 = (d: Uint8Array, o: number) => d[o] | (d[o + 1] << 8);
-const u32 = (d: Uint8Array, o: number) => (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0;
-
-/** Read a zip's central directory. Throws when the bytes are not a (non-zip64) zip file. */
-export function readZip(data: Uint8Array): ZipFile {
-  const min = Math.max(0, data.length - 22 - 0xffff);
-  let eocd = -1;
-  for (let i = data.length - 22; i >= min; i--) {
-    if (u32(data, i) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) throw new Error("This isn't a zip file.");
-  const count = u16(data, eocd + 10);
-  const cdSize = u32(data, eocd + 12);
-  const cdOffset = u32(data, eocd + 16);
-  if (count === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) throw new Error("Zip64 files aren't supported.");
-  if (cdOffset + cdSize > data.length) throw new Error("The zip file is cut short.");
-  const entries: ZipEntry[] = [];
-  let p = cdOffset;
-  for (let i = 0; i < count; i++) {
-    if (p + 46 > data.length || u32(data, p) !== 0x02014b50) throw new Error("The zip's file list is damaged.");
-    const nameLen = u16(data, p + 28);
-    const extraLen = u16(data, p + 30);
-    const commentLen = u16(data, p + 32);
-    const name = new TextDecoder("utf-8").decode(data.subarray(p + 46, p + 46 + nameLen));
-    if (!name.endsWith("/")) {
-      entries.push({
-        name,
-        method: u16(data, p + 10),
-        crc32: u32(data, p + 16),
-        compressedSize: u32(data, p + 20),
-        size: u32(data, p + 24),
-        localOffset: u32(data, p + 42),
-      });
-    }
-    p += 46 + nameLen + extraLen + commentLen;
-  }
-  return { data, entries };
-}
-
-/** The bytes of one file in the zip: stored or deflated, checked against the CRC32 in the zip. */
-export async function zipEntryData(zip: ZipFile, entry: ZipEntry): Promise<Uint8Array> {
-  const d = zip.data;
-  if (u32(d, entry.localOffset) !== 0x04034b50) throw new Error(`${entry.name}: the zip's local header is damaged.`);
-  const start = entry.localOffset + 30 + u16(d, entry.localOffset + 26) + u16(d, entry.localOffset + 28);
-  const raw = d.subarray(start, start + entry.compressedSize);
-  let out: Uint8Array;
-  if (entry.method === 0) {
-    out = raw;
-  } else if (entry.method === 8) {
-    const stream = new Blob([raw as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    out = new Uint8Array(await new Response(stream).arrayBuffer());
-  } else {
-    throw new Error(`${entry.name}: zip compression method ${entry.method} isn't supported (use a normal MAME zip).`);
-  }
-  if (out.length !== entry.size) throw new Error(`${entry.name}: the zip entry is ${out.length} bytes, expected ${entry.size}.`);
-  if (crc32(out) !== entry.crc32) throw new Error(`${entry.name}: the zip entry is damaged (CRC32 mismatch).`);
-  return out;
-}
+import type { ZipEntry, ZipFile } from "./zip.js";
+import { zipEntryData } from "./zip.js";
+// The zip reader lives in zip.ts; these names stay available from here.
+export { readZip, zipEntryData, type ZipEntry, type ZipFile } from "./zip.js";
 
 // ---------------------------------------------------------------------------
 // Recipes
