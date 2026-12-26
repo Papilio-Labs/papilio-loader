@@ -26,6 +26,9 @@ import {
   loadArcadeGame,
   arcadeGames,
   readZip,
+  listZipGames,
+  extractZipGame,
+  noGameInZipMessage,
   installCoreOverWifi,
   loadGame,
   matchRunningCore,
@@ -211,19 +214,40 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
       file_path: z.string().min(1),
       core: z.enum(coreIds).optional().describe("Which system the game is for. Omit to detect it from the file."),
       extra_files: z.array(z.string().min(1)).optional().describe("Arcade only: more MAME zips of the same game (Galaga also needs namco51.zip and namco54.zip)."),
+      zip_entry: z.string().optional().describe("A zip with several game files: the name of the one to load (the error lists them). Not for arcade sets, which stay zipped."),
       game: z.string().optional().describe("Arcade only: the game id (e.g. pacman) when the zips fit more than one game."),
       replace_existing: z.boolean().default(false).describe("Arcade only: send the .rom again even if /roms/arcade/<game>.rom is already on the card."),
       allow_core_switch: z.boolean().default(false),
       http_port: z.number().int().min(1).max(65535).default(OTA_PORT),
     },
-    async ({ ip, file_path, core: coreId, extra_files, game: gameId, replace_existing, allow_core_switch, http_port }) => {
+    async ({ ip, file_path, core: coreId, extra_files, zip_entry, game: gameId, replace_existing, allow_core_switch, http_port }) => {
       try {
         const info = await stat(file_path);
         if (!info.isFile() || info.size === 0) throw new Error(`${file_path} is not a non-empty file.`);
-        const data = new Uint8Array(await readFile(file_path));
-        const fileName = path.basename(file_path);
-        if (coreId === "arcade" || (!coreId && /\.zip$/i.test(fileName))) {
-          return await loadArcadeFromZips({ ip, files: [file_path, ...(extra_files ?? [])], gameId, replaceExisting: replace_existing, allowSwitch: allow_core_switch, httpPort: http_port });
+        let data: Uint8Array<ArrayBuffer> = new Uint8Array(await readFile(file_path));
+        let fileName = path.basename(file_path);
+        const arcadeFromZips = () => loadArcadeFromZips({ ip, files: [file_path, ...(extra_files ?? [])], gameId, replaceExisting: replace_existing, allowSwitch: allow_core_switch, httpPort: http_port });
+        if (coreId === "arcade") return await arcadeFromZips();
+        if (/\.zip$/i.test(fileName)) {
+          // MAME sets stay zipped and are read as a set; any other zip holds game files for the other cores.
+          let zip;
+          try { zip = readZip(data); } catch (e) { return fail(`${fileName}: ${e instanceof Error ? e.message : e}`); }
+          const arcadeId = identifyArcadeZips([zip]);
+          if (!coreId && (extra_files?.length || arcadeId.kind === "game")) return await arcadeFromZips();
+          const only = coreId ? findCore(coreId) : undefined;
+          const listing = listZipGames(zip, { only });
+          if (!listing.games.length) {
+            return fail(`${noGameInZipMessage(fileName, listing, only)}${arcadeId.kind === "unknown" && !only ? ` As an arcade set: ${arcadeId.reason}` : ""}`);
+          }
+          const chosen = zip_entry ? listing.games.filter((g) => g.entry.name === zip_entry || g.fileName === zip_entry) : listing.games;
+          if (chosen.length !== 1) {
+            return fail(zip_entry
+              ? `${zip_entry} isn't a game file in ${fileName}. Game files: ${listing.games.map((g) => g.entry.name).join(", ")}.`
+              : `${fileName} holds ${listing.games.length} game files (${listing.games.map((g) => g.entry.name).join(", ")}). Ask the user which, then call again with zip_entry=.`);
+          }
+          const out = await extractZipGame(zip, chosen[0]);
+          fileName = out.fileName;
+          data = out.data as Uint8Array<ArrayBuffer>;
         }
         let core = coreId ? findCore(coreId) : undefined;
         if (!core) {
