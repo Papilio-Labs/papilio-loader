@@ -18,6 +18,9 @@ import {
   loadArcadeGame,
   matchRunningArcadeGame,
   readZip,
+  listZipGames,
+  extractZipGame,
+  noGameInZipMessage,
   createBrowserXhrPoster,
   fetchDeviceStatusText,
   findCore,
@@ -175,7 +178,7 @@ export function initCoresPage(options = {}) {
       pick.className = "btn btn-primary file-picker";
       const input = doc.createElement("input");
       input.type = "file";
-      input.accept = gameExtensions(core).map((e) => `.${e}`).join(",");
+      input.accept = [...gameExtensions(core).map((e) => `.${e}`), ".zip"].join(",");
       input.hidden = true;
       input.multiple = arcade.length > 0;
       pick.append(input, "Load a game");
@@ -183,7 +186,9 @@ export function initCoresPage(options = {}) {
         const files = [...(input.files ?? [])];
         input.value = "";
         if (!files.length) return;
-        if (arcade.length) runLoadArcade(files, state); else runLoad(versionOf(core), files[0], state);
+        if (arcade.length) runLoadArcade(files, state);
+        else if (/\.zip$/i.test(files[0].name)) openZipGame(files[0], core, state, (f) => runLoad(versionOf(core), f, state));
+        else runLoad(versionOf(core), files[0], state);
       });
       const install = doc.createElement("button");
       install.className = "btn btn-outline";
@@ -406,10 +411,55 @@ export function initCoresPage(options = {}) {
     }
   }
 
+  const readZipSafe = (d) => { try { return readZip(d); } catch { return null; } };
+
+  // ---------------------------------------------------------------- zip
+  /**
+   * A zip that holds a game file (not a MAME set): take the game out and hand it on as a plain file.
+   * Several game files: the owner picks one. `only` limits it to one core's file types.
+   */
+  async function openZipGame(file, only, statusEl, next, listingIn) {
+    els.choice.replaceChildren();
+    let zip;
+    try { zip = readZip(new Uint8Array(await file.arrayBuffer())); }
+    catch (err) { setStatus(statusEl, `${file.name}: ${err.message}`, "error"); return false; }
+    const listing = listingIn ?? listZipGames(zip, { only });
+    if (!listing.games.length) { setStatus(statusEl, noGameInZipMessage(file.name, listing, only), "error"); return false; }
+    const take = async (g) => {
+      els.choice.replaceChildren();
+      try {
+        const out = await extractZipGame(zip, g);
+        setStatus(statusEl, `${out.fileName} from ${file.name}.`);
+        await next(new File([out.data], out.fileName));
+      } catch (err) { setStatus(statusEl, `That didn't work: ${err.message}`, "error"); }
+    };
+    if (listing.games.length === 1) { await take(listing.games[0]); return true; }
+    setStatus(statusEl, `${file.name} holds ${listing.games.length} game files. Which one?`);
+    for (const g of listing.games) {
+      const b = doc.createElement("button");
+      b.className = "btn btn-outline";
+      b.textContent = `${g.fileName} (${Math.max(1, Math.round(g.entry.size / 1024))} KB)`;
+      b.addEventListener("click", () => take(g));
+      els.choice.append(b);
+    }
+    return true;
+  }
+
   // ---------------------------------------------------------------- drop
   async function handleDropped(files) {
     els.choice.replaceChildren();
     const file = files[0];
+    if (files.length === 1 && /\.zip$/i.test(file.name)) {
+      // A MAME set stays zipped; any other zip holds game files for the other systems.
+      let arcadeId;
+      try { arcadeId = identifyArcadeZips([readZip(new Uint8Array(await file.arrayBuffer()))]); } catch { arcadeId = null; }
+      if (arcadeId?.kind !== "game") {
+        const listing = listZipGames(readZipSafe(new Uint8Array(await file.arrayBuffer())) ?? { data: new Uint8Array(), entries: [] });
+        if (listing.games.length || !arcadeId) { await openZipGame(file, undefined, els.dropStatus, (f) => handleDropped([f])); return; }
+        setStatus(els.dropStatus, `${noGameInZipMessage(file.name, listing)} As an arcade set: ${arcadeId.reason}`, "error");
+        return;
+      }
+    }
     if (files.every((f) => /\.zip$/i.test(f.name))) {
       const arcadeCore = CORE_CATALOG.cores.find((c) => c.arcade);
       setStatus(els.dropStatus, `${files.map((f) => f.name).join(", ")}: arcade game zip.`);

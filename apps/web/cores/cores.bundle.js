@@ -4855,10 +4855,10 @@ var ESP8266V2FirmwareImage = class _ESP8266V2FirmwareImage extends BaseFirmwareI
     if (iromSegment !== null) {
       iromOffs = iromSegment.addr - ESP8266ROM.IROM_MAP_START;
     }
-    const baseName = inputFile.replace(/\.[^/.]+$/, "");
+    const baseName2 = inputFile.replace(/\.[^/.]+$/, "");
     const FLASH_SECTOR_SIZE = 4096;
     const alignedOffset = iromOffs & ~(FLASH_SECTOR_SIZE - 1);
-    return `${baseName}-0x${alignedOffset.toString(16).padStart(5, "0")}.bin`;
+    return `${baseName2}-0x${alignedOffset.toString(16).padStart(5, "0")}.bin`;
   }
 };
 ESP8266V2FirmwareImage.IMAGE_V2_MAGIC = 234;
@@ -7518,6 +7518,47 @@ function identifyArcadeZips(zips, catalog = CORE_CATALOG) {
   return { kind: "game", candidates: complete.length ? complete : candidates };
 }
 
+// ../../packages/flasher-core/dist/game-zip.js
+var MAX_ZIP_GAME_BYTES = 64 * 1024 * 1024;
+function baseName(path) {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+function extOf2(name) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+function coreTakes(core, ext, size) {
+  return core.games.some((t) => t.ext.some((e) => e.toLowerCase() === ext) && (!t.sizes || t.sizes.includes(size)) && (!t.maxSize || size <= t.maxSize));
+}
+function listZipGames(zip, opts = {}) {
+  const pool = opts.only ? [opts.only] : (opts.catalog ?? CORE_CATALOG).cores.filter((c) => !c.arcade);
+  const games = [];
+  const skipped = [];
+  for (const entry of zip.entries) {
+    const fileName = baseName(entry.name);
+    if (!fileName || fileName.startsWith(".") || entry.name.startsWith("__MACOSX/"))
+      continue;
+    const ext = extOf2(fileName);
+    const cores = pool.filter((c) => coreTakes(c, ext, entry.size));
+    if (!cores.length || entry.size > MAX_ZIP_GAME_BYTES) {
+      skipped.push(fileName);
+      continue;
+    }
+    games.push({ entry, fileName, ext, cores });
+  }
+  return { games, skipped };
+}
+function noGameInZipMessage(zipName, listing, only) {
+  const taken = only ? `${only.name} takes ${gameExtensions(only).map((e) => `.${e}`).join(" ")}` : "No Retrocade core takes any file in it";
+  const inside = listing.skipped.length ? ` Inside: ${listing.skipped.slice(0, 6).join(", ")}${listing.skipped.length > 6 ? ", \u2026" : ""}.` : " It is empty.";
+  return `${zipName} has no game file for this system (${taken}).${inside}`;
+}
+async function extractZipGame(zip, game) {
+  if (game.entry.size > MAX_ZIP_GAME_BYTES)
+    throw new Error(`${game.fileName} is too big to open from a zip.`);
+  return { fileName: game.fileName, data: await zipEntryData(zip, game.entry) };
+}
+
 // ../../packages/flasher-core/dist/game-load.js
 async function sha256Hex(data) {
   const digest = await crypto.subtle.digest("SHA-256", data);
@@ -7817,7 +7858,7 @@ function initCoresPage(options = {}) {
       pick.className = "btn btn-primary file-picker";
       const input = doc.createElement("input");
       input.type = "file";
-      input.accept = gameExtensions(core).map((e) => `.${e}`).join(",");
+      input.accept = [...gameExtensions(core).map((e) => `.${e}`), ".zip"].join(",");
       input.hidden = true;
       input.multiple = arcade.length > 0;
       pick.append(input, "Load a game");
@@ -7826,6 +7867,7 @@ function initCoresPage(options = {}) {
         input.value = "";
         if (!files.length) return;
         if (arcade.length) runLoadArcade(files, state);
+        else if (/\.zip$/i.test(files[0].name)) openZipGame(files[0], core, state, (f) => runLoad(versionOf(core), f, state));
         else runLoad(versionOf(core), files[0], state);
       });
       const install = doc.createElement("button");
@@ -8071,9 +8113,71 @@ function initCoresPage(options = {}) {
       await checkBoard();
     }
   }
+  const readZipSafe = (d) => {
+    try {
+      return readZip(d);
+    } catch {
+      return null;
+    }
+  };
+  async function openZipGame(file, only, statusEl, next, listingIn) {
+    els.choice.replaceChildren();
+    let zip;
+    try {
+      zip = readZip(new Uint8Array(await file.arrayBuffer()));
+    } catch (err2) {
+      setStatus(statusEl, `${file.name}: ${err2.message}`, "error");
+      return false;
+    }
+    const listing = listingIn ?? listZipGames(zip, { only });
+    if (!listing.games.length) {
+      setStatus(statusEl, noGameInZipMessage(file.name, listing, only), "error");
+      return false;
+    }
+    const take = async (g) => {
+      els.choice.replaceChildren();
+      try {
+        const out = await extractZipGame(zip, g);
+        setStatus(statusEl, `${out.fileName} from ${file.name}.`);
+        await next(new File([out.data], out.fileName));
+      } catch (err2) {
+        setStatus(statusEl, `That didn't work: ${err2.message}`, "error");
+      }
+    };
+    if (listing.games.length === 1) {
+      await take(listing.games[0]);
+      return true;
+    }
+    setStatus(statusEl, `${file.name} holds ${listing.games.length} game files. Which one?`);
+    for (const g of listing.games) {
+      const b = doc.createElement("button");
+      b.className = "btn btn-outline";
+      b.textContent = `${g.fileName} (${Math.max(1, Math.round(g.entry.size / 1024))} KB)`;
+      b.addEventListener("click", () => take(g));
+      els.choice.append(b);
+    }
+    return true;
+  }
   async function handleDropped(files) {
     els.choice.replaceChildren();
     const file = files[0];
+    if (files.length === 1 && /\.zip$/i.test(file.name)) {
+      let arcadeId;
+      try {
+        arcadeId = identifyArcadeZips([readZip(new Uint8Array(await file.arrayBuffer()))]);
+      } catch {
+        arcadeId = null;
+      }
+      if (arcadeId?.kind !== "game") {
+        const listing = listZipGames(readZipSafe(new Uint8Array(await file.arrayBuffer())) ?? { data: new Uint8Array(), entries: [] });
+        if (listing.games.length || !arcadeId) {
+          await openZipGame(file, void 0, els.dropStatus, (f) => handleDropped([f]));
+          return;
+        }
+        setStatus(els.dropStatus, `${noGameInZipMessage(file.name, listing)} As an arcade set: ${arcadeId.reason}`, "error");
+        return;
+      }
+    }
     if (files.every((f) => /\.zip$/i.test(f.name))) {
       const arcadeCore = CORE_CATALOG.cores.find((c) => c.arcade);
       setStatus(els.dropStatus, `${files.map((f) => f.name).join(", ")}: arcade game zip.`);

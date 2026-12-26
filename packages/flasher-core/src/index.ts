@@ -17,5 +17,6 @@ export * from "./rom-detect.js";
 export * from "./arcade-rom.js";
 export * from "./core-catalog.js";
 export * from "./game-detect.js";
+export * from "./game-zip.js";
 export * from "./game-load.js";
 export * from "./rom-name.js";
