@@ -5,6 +5,8 @@
 // file stays DOM-free: the web build supplies an XHR-based poster (for real
 // upload-progress events), the desktop build can use a Node fetch/http
 // poster with no CORS constraints at all.
+import { sdSafeFileName } from "./rom-name.js";
+
 export type OtaProgressCallback = (loaded: number, total: number) => void;
 
 export interface OtaPoster {
@@ -121,6 +123,11 @@ export interface RomUploadOptions {
   // "root" saves to the SD-card root (FPGA-Companion v2.1.0+). Omitted, the
   // Companion saves to /roms/.
   location?: "root";
+  // A core's own folder under /roms (Companion builds with "rom-dir" in
+  // PAPILIO_FEATURES). Older builds ignore it and save to /roms/.
+  dir?: string;
+  // false: save only, don't insert into the running core.
+  insert?: boolean;
 }
 
 // POST /rom-load?name=... — writes a ROM image to the Companion's SD card
@@ -135,8 +142,54 @@ export async function uploadRomOta(
   options: RomUploadOptions = {}
 ): Promise<string> {
   const location = options.location ? `&location=${encodeURIComponent(options.location)}` : "";
-  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}`;
+  const dir = options.dir ? `&dir=${encodeURIComponent(options.dir)}` : "";
+  const insert = options.insert === false ? "&insert=0" : "";
+  // The name is made URL-safe first: Companion stores ?name= without decoding it.
+  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(sdSafeFileName(fileName))}${location}${dir}${insert}`;
   return poster.post(url, body, onProgress);
+}
+
+// GET /rom-exists?dir=&name= (FPGA-Companion builds with "rom-exists" in
+// PAPILIO_FEATURES): true or false, or null when the board can't answer.
+export async function romExistsOta(
+  ip: string,
+  dir: string,
+  name: string,
+  port: number = OTA_PORT,
+  timeoutMs = 3000
+): Promise<boolean | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://${ip}:${port}/rom-exists?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}`, { signal: controller.signal });
+    const text = (await res.text()).trim();
+    if (res.ok && /^yes\b/.test(text)) return true;
+    if (res.status === 404 && /^no\b/.test(text)) return false;
+    return null; // older Companion: the route doesn't exist
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// POST /type {hide}: close FPGA-Companion's OSD so a following /rom-load can
+// insert the game (it saves but doesn't insert while the menu is open).
+// Right after a core switch Companion is busy mounting images for several seconds, so
+// give each try a long timeout and try again once.
+export async function hideOsdOta(ip: string, port: number = OTA_PORT, timeoutMs = 10000): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`http://${ip}:${port}/type`, { method: "POST", body: "{hide}", signal: controller.signal });
+      if (res.ok || res.status === 404) return; // 404: older Companion without /type
+    } catch {
+      // timed out or connection reset: try once more
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
 }
 
 // Browser-only poster (uses XMLHttpRequest for real upload.onprogress events

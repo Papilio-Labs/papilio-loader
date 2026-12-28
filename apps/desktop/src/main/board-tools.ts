@@ -17,6 +17,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { sdSafeFileName } from "@papilio-loader/flasher-core";
 import type { WifiLogEntry, WifiLogManager, WifiLogStatus } from "./wifi-log.js";
 
 const DEFAULT_HTTP_PORT = 3232;
@@ -181,10 +182,11 @@ async function sendKeysAndObserve(
 
 // Companion's /rom-load streams the body to the SD card; there is no size
 // cap beyond the card's free space (FPGA-Companion builds before the cap was
-// removed refuse anything over 1 MB). Allow a slow WiFi link: a minute plus
-// about 1 s per 50 KB.
+// removed refuse anything over 1 MB). The board writes to the SD card at
+// about 23 KB/s (measured Dec 22 2026 with a 4 MB SNES ROM), so allow a
+// minute plus 1 s per 10 KB.
 export function romUploadTimeoutMs(bytes: number): number {
-  return 60000 + Math.ceil(bytes / 50000) * 1000;
+  return 60000 + Math.ceil(bytes / 10000) * 1000;
 }
 
 // The firmware wants a bare file name with an extension and no '/', '\\' or '..'.
@@ -202,16 +204,23 @@ export interface RomUploadArgs {
   name: string;
   data: Uint8Array<ArrayBuffer>;
   location?: "roms" | "root";
+  /** A core's own folder under /roms (Companion builds with "rom-dir"). */
+  dir?: string;
   insert: boolean;
   run: boolean;
 }
 
 export async function postRomLoad(args: RomUploadArgs): Promise<string> {
-  const query = new URLSearchParams({ name: args.name });
-  if (args.location) query.set("location", args.location);
-  if (!args.insert) query.set("insert", "0");
-  if (!args.run) query.set("run", "0");
-  const url = `http://${args.ip}:${args.port}/rom-load?${query.toString()}`;
+  // FPGA-Companion stores ?name= without URL-decoding it, so send a name that
+  // needs no encoding (URLSearchParams would turn "(" into "%28" and " " into
+  // "+", and those ended up in the file name on the SD card).
+  const params: Array<[string, string]> = [["name", sdSafeFileName(args.name)]];
+  if (args.location) params.push(["location", args.location]);
+  if (args.dir) params.push(["dir", args.dir]);
+  if (!args.insert) params.push(["insert", "0"]);
+  if (!args.run) params.push(["run", "0"]);
+  const query = params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  const url = `http://${args.ip}:${args.port}/rom-load?${query}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), romUploadTimeoutMs(args.data.byteLength));
   try {
@@ -414,6 +423,7 @@ export function registerBoardTools(server: McpServer, wifiLog: WifiLogManager): 
         return text({
           success: true,
           file: fileName,
+          saved_as: sdSafeFileName(fileName),
           bytes: data.byteLength,
           seconds: Math.round(elapsedMs / 100) / 10,
           board_reply: reply,

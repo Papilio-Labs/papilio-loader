@@ -30,8 +30,12 @@ The web loader deploy (`deploy-web.yml`) is separate and unchanged.
 
 ## Cutting a release
 
-1. Bump `version` in `package.json` and `apps/desktop/package.json` (they must
-   match; CI fails otherwise).
+1. Set the version everywhere with `node scripts/set-version.mjs 0.5.7`
+   (root and app `package.json` files, `package-lock.json`, the MCP server
+   version and the pages' bundle `?v=`), then `npm run build` and `npm test`.
+   The root `package.json` is the one source: the web build reads it for the
+   footer, and `apps/desktop/test/version-sync.test.ts` fails if any copy
+   drifts. CI also fails if root and desktop differ.
 2. Merge to `main`, then tag: `git tag v0.5.5 && git push origin v0.5.5`.
    The tag must equal the desktop version.
 3. Wait for the draft release. Every target must build; a failed target fails

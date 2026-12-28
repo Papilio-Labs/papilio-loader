@@ -20,10 +20,10 @@ describe("uploadRomOta", () => {
     expect(post.mock.calls[0][0]).toBe("http://10.0.4.35:3232/rom-load?name=a2600.crt&location=root");
   });
 
-  it("encodes the file name", async () => {
+  it("sends a name Companion can store as is (it doesn't URL-decode ?name=)", async () => {
     const { poster, post } = fakePoster();
     await uploadRomOta(poster, "10.0.4.35", "my rom&x.crt", new Uint8Array(1), () => {}, 3232, { location: "root" });
-    expect(post.mock.calls[0][0]).toBe("http://10.0.4.35:3232/rom-load?name=my%20rom%26x.crt&location=root");
+    expect(post.mock.calls[0][0]).toBe("http://10.0.4.35:3232/rom-load?name=my_rom_x.crt&location=root");
   });
 
   it("returns the Companion response text", async () => {

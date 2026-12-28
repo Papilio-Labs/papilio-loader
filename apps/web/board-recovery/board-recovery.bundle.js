@@ -2432,6 +2432,19 @@ async function flashFpgaOverSerial(port, reader, target, data, onProgress) {
   }
 }
 
+// ../../packages/flasher-core/dist/rom-name.js
+var UNSAFE = /[^A-Za-z0-9._\-()!'~]+/g;
+function sdSafeFileName(name) {
+  const base = (name.split(/[\\/]/).pop() ?? name).normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot + 1) : "";
+  const clean = (s) => s.replace(UNSAFE, "_").replace(/_+/g, "_").replace(/^[_.]+|[_.]+$/g, "");
+  const safeStem = clean(stem).replace(/\.{2,}/g, ".") || "game";
+  const safeExt = clean(ext).replace(/\./g, "");
+  return safeExt ? `${safeStem}.${safeExt}` : safeStem;
+}
+
 // ../../packages/flasher-core/dist/ota.js
 var OTA_PORT = 3232;
 async function resumeEsp32Ota(ip, port = OTA_PORT, timeoutMs = 1e4) {
@@ -2485,7 +2498,9 @@ async function flashFpgaOta(poster, ip, endpoint, body, onProgress, port = OTA_P
 }
 async function uploadRomOta(poster, ip, fileName, body, onProgress, port = OTA_PORT, options = {}) {
   const location = options.location ? `&location=${encodeURIComponent(options.location)}` : "";
-  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(fileName)}${location}`;
+  const dir = options.dir ? `&dir=${encodeURIComponent(options.dir)}` : "";
+  const insert = options.insert === false ? "&insert=0" : "";
+  const url = `http://${ip}:${port}/rom-load?name=${encodeURIComponent(sdSafeFileName(fileName))}${location}${dir}${insert}`;
   return poster.post(url, body, onProgress);
 }
 function createBrowserXhrPoster() {
@@ -10511,6 +10526,13 @@ function missingSlots(check) {
   return check.slots.filter((s) => s.status === "empty" || s.status === "wrong" || s.status === "damaged");
 }
 
+// ../../packages/flasher-core/dist/game-detect.js
+var KB3 = 1024;
+var MAC_FLOPPY_SIZES = /* @__PURE__ */ new Set([400 * KB3, 800 * KB3]);
+
+// ../../packages/flasher-core/dist/game-zip.js
+var MAX_ZIP_GAME_BYTES = 64 * 1024 * 1024;
+
 // ../../packages/loader-ui/src/dom.js
 function makeLogger(logEl) {
   return function log(line, kind) {
@@ -10628,7 +10650,7 @@ function initFlashPage(doc = document) {
   let bundledFirmware = null;
   let bundledA2600Core = null;
   let bundledA2600Rom = null;
-  const assetVersion = true ? "0.6.0" : "dev";
+  const assetVersion = true ? "0.5.7" : "dev";
   function renderFirmwareSources(manifest) {
     const el = doc.getElementById("esp32-sources");
     const components = manifest.components;

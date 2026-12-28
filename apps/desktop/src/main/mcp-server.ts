@@ -42,6 +42,7 @@ import {
   type NodeSerialPortInfo,
 } from "./node-serial-adapter.js";
 import { registerBoardTools } from "./board-tools.js";
+import { registerCoreTools } from "./core-tools.js";
 import { wifiLogManager, type WifiLogManager } from "./wifi-log.js";
 
 const RETROCADE_VID = "303a";
@@ -396,7 +397,7 @@ function createNodePoster() {
 
 export function createServer(options: McpServerOptions = {}): McpServer {
   const appDataDirectory = getAppDataDirectory(options.appDataRoot ?? getDefaultAppDataRoot());
-  const server = new McpServer({ name: "papilio-loader", version: "0.5.6" });
+  const server = new McpServer({ name: "papilio-loader", version: "0.5.7" });
 
   server.tool("list_serial_ports", "List serial ports and USB identity metadata. Interface 0 is the RetroCade USB console.", {}, async () => {
     return textResult(await NodeSerialAdapter.listPorts());
@@ -931,6 +932,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
   );
 
   registerBoardTools(server, options.wifiLog ?? wifiLogManager);
+  registerCoreTools(server, { poster: createNodePoster() });
 
   return server;
 }
