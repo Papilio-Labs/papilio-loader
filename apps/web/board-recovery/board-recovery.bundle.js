@@ -10559,6 +10559,15 @@ function setStatus(el, message, kind) {
   if (kind) el.classList.add(kind === "error" ? "is-error" : "is-ok");
 }
 
+// ../../packages/loader-ui/src/find-ip.js
+var BOARD_IP_KEY = "papilio.cores.ip";
+function saveBoardIp(ip) {
+  try {
+    localStorage.setItem(BOARD_IP_KEY, ip);
+  } catch {
+  }
+}
+
 // ../../packages/loader-ui/src/flash-page.js
 function initFlashPage(doc = document) {
   const els = {
@@ -10940,6 +10949,7 @@ function initFlashPage(doc = document) {
   }
   function setDeviceIp(ip) {
     deviceIp = ip;
+    saveBoardIp(ip);
     ipSeq += 1;
     els.deviceIp.textContent = ip;
     setStatus(els.statusWifi, `Board connected \u2014 IP ${ip}`, "ok");

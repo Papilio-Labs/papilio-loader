@@ -192,6 +192,184 @@ var init_esp8266 = __esm({
   }
 });
 
+// ../../packages/flasher-core/dist/transport.js
+var SerialDisconnectError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SerialDisconnectError";
+  }
+};
+
+// ../../packages/flasher-core/dist/serial-log.js
+var SerialLineReader = class {
+  port;
+  baudRate;
+  stopped = true;
+  waiters = [];
+  lineListeners = /* @__PURE__ */ new Set();
+  disconnectListeners = /* @__PURE__ */ new Set();
+  reader = null;
+  loopDone = Promise.resolve();
+  resolveLoopDone = null;
+  pipeDone = Promise.resolve();
+  constructor(port, baudRate = 115200) {
+    this.port = port;
+    this.baudRate = baudRate;
+  }
+  get isRunning() {
+    return !this.stopped;
+  }
+  onLine(listener) {
+    this.lineListeners.add(listener);
+    return () => this.lineListeners.delete(listener);
+  }
+  // Fired when the read loop dies from a "lost"/"disconnect" style error —
+  // e.g. USB re-enumeration after a chip-level reset — as opposed to a
+  // deliberate stop().
+  onDisconnect(listener) {
+    this.disconnectListeners.add(listener);
+    return () => this.disconnectListeners.delete(listener);
+  }
+  // Idempotent: calling start() while already running is a no-op, matching
+  // the original startSerialListener()'s re-entry guard.
+  async start() {
+    if (!this.stopped)
+      return;
+    if (!this.port.readable) {
+      await this.port.open({ baudRate: this.baudRate });
+    }
+    if (!this.port.readable) {
+      throw new Error("Serial port has no readable stream after open()");
+    }
+    this.stopped = false;
+    this.loopDone = new Promise((resolve) => {
+      this.resolveLoopDone = resolve;
+    });
+    const decoder = new TextDecoderStream();
+    this.pipeDone = this.port.readable.pipeTo(decoder.writable).catch(() => {
+    });
+    const reader = decoder.readable.getReader();
+    this.reader = reader;
+    let buf = "";
+    (async () => {
+      try {
+        while (!this.stopped) {
+          const { value, done } = await reader.read();
+          if (done)
+            break;
+          buf += value;
+          let idx;
+          while ((idx = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, idx).replace(/\r+$/, "");
+            buf = buf.slice(idx + 1);
+            if (line.length)
+              this.handleLine(line);
+          }
+        }
+      } catch (err2) {
+        const message = err2 instanceof Error ? err2.message : "Serial read failed.";
+        this.rejectWaiters(new SerialDisconnectError(`Serial read failed: ${message}`));
+      } finally {
+        const disconnected = !this.stopped;
+        this.stopped = true;
+        try {
+          reader.releaseLock();
+        } catch {
+        }
+        if (disconnected) {
+          this.rejectWaiters(new SerialDisconnectError("Serial device disconnected."));
+          for (const listener of this.disconnectListeners)
+            listener();
+        }
+        this.resolveLoopDone?.();
+        this.resolveLoopDone = null;
+      }
+    })();
+  }
+  async stop() {
+    const wasRunning = !this.stopped;
+    this.stopped = true;
+    this.reader?.cancel().catch(() => {
+    });
+    await this.loopDone;
+    if (wasRunning)
+      this.rejectWaiters(new SerialDisconnectError("Serial reader stopped."));
+    await Promise.race([this.pipeDone, new Promise((resolve) => setTimeout(resolve, 1e3))]);
+  }
+  handleLine(line) {
+    for (const listener of this.lineListeners)
+      listener(line);
+    for (const waiter of this.waiters.slice()) {
+      if (waiter.matchRegex.test(line)) {
+        this.removeWaiter(waiter);
+        waiter.resolve(line);
+      } else if (waiter.onEachLine) {
+        waiter.onEachLine(line);
+      }
+    }
+  }
+  waitForLine(matchRegex, timeoutMs, onEachLine, signal) {
+    if (this.stopped) {
+      return Promise.reject(new SerialDisconnectError("Serial reader is not running."));
+    }
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason instanceof Error ? signal.reason : new SerialDisconnectError("Wait cancelled."));
+    }
+    return new Promise((resolve, reject) => {
+      let waiter;
+      const timeoutHandle = setTimeout(() => {
+        this.removeWaiter(waiter);
+        reject(new Error(`Timed out waiting for board (expected ${matchRegex})`));
+      }, timeoutMs);
+      waiter = {
+        matchRegex,
+        onEachLine,
+        resolve,
+        reject,
+        timeoutHandle,
+        signal
+      };
+      const onAbort = () => {
+        this.removeWaiter(waiter);
+        reject(signal?.reason instanceof Error ? signal.reason : new SerialDisconnectError("Wait cancelled."));
+      };
+      waiter.onAbort = onAbort;
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.waiters.push(waiter);
+    });
+  }
+  rejectWaiters(error) {
+    for (const waiter of [...this.waiters]) {
+      this.removeWaiter(waiter);
+      waiter.reject(error);
+    }
+  }
+  removeWaiter(waiter) {
+    clearTimeout(waiter.timeoutHandle);
+    if (waiter.onAbort)
+      waiter.signal?.removeEventListener("abort", waiter.onAbort);
+    this.waiters = this.waiters.filter((candidate) => candidate !== waiter);
+  }
+};
+
+// ../../packages/flasher-core/dist/provisioning.js
+var IP_REGEX = /(?:WiFi connected - IP:|wifi=connected\s+ip=)\s*(\d{1,3}(?:\.\d{1,3}){3})/i;
+function watchProvisioningLine(line, events) {
+  const ipMatch = line.match(IP_REGEX);
+  if (ipMatch)
+    events.onIp?.(ipMatch[1]);
+  if (line.includes("WIFI_CFG_OK ssid"))
+    events.onStatus?.("SSID saved\u2026");
+  if (line.includes("WIFI_CFG_OK pass"))
+    events.onStatus?.("Password saved\u2026");
+  if (line.includes("WIFI_CFG_OK reboot")) {
+    events.onStatus?.("Credentials saved. Board is rebooting and reconnecting\u2026", "ok");
+  }
+  if (line.includes("WIFI_CFG_ERR")) {
+    events.onStatus?.("Board rejected credentials \u2014 try again.", "error");
+  }
+}
+
 // ../../packages/flasher-core/dist/rom-name.js
 var UNSAFE = /[^A-Za-z0-9._\-()!'~]+/g;
 function sdSafeFileName(name) {
@@ -7722,8 +7900,83 @@ function setStatus(el, message, kind) {
   if (kind) el.classList.add(kind === "error" ? "is-error" : "is-ok");
 }
 
+// ../../packages/loader-ui/src/find-ip.js
+var BOARD_IP_KEY = "papilio.cores.ip";
+function canFindIpOverUsb(serial = globalThis.navigator?.serial) {
+  return Boolean(serial?.requestPort);
+}
+async function findBoardIpOverUsb({
+  serial = globalThis.navigator?.serial,
+  log = () => {
+  },
+  onListening = () => {
+  },
+  timeoutMs = 9e4,
+  Reader = SerialLineReader
+} = {}) {
+  if (!canFindIpOverUsb(serial)) throw new Error("This browser can't open USB ports. Use Chrome or Edge on a computer.");
+  const firstPort = await serial.requestPort();
+  let port = null;
+  let reader = null;
+  let finished = false;
+  let awaitingReconnect = false;
+  let resolveIp;
+  let rejectIp;
+  const result = new Promise((resolve, reject) => {
+    resolveIp = resolve;
+    rejectIp = reject;
+  });
+  async function closePort() {
+    const r = reader;
+    const p = port;
+    reader = null;
+    if (r?.isRunning) await r.stop().catch(() => {
+    });
+    if (p?.close && (p.readable || p.writable)) await p.close().catch(() => {
+    });
+  }
+  function finish(err2, ip) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    serial.removeEventListener?.("connect", onConnect);
+    closePort().finally(() => err2 ? rejectIp(err2) : resolveIp(ip));
+  }
+  async function listen(p) {
+    port = p;
+    reader = new Reader(p);
+    reader.onLine((line) => {
+      log(line);
+      watchProvisioningLine(line, { onIp: (ip) => finish(null, ip) });
+    });
+    reader.onDisconnect(() => {
+      if (finished) return;
+      log("Board USB is restarting, waiting for it to come back...");
+      awaitingReconnect = true;
+    });
+    await reader.start();
+  }
+  function onConnect(event) {
+    if (!awaitingReconnect || finished) return;
+    awaitingReconnect = false;
+    listen(event.target).catch((err2) => log(`Could not reopen the USB port: ${err2.message}`));
+  }
+  serial.addEventListener?.("connect", onConnect);
+  const timer = setTimeout(
+    () => finish(new Error("The board didn't report an IP. Check that it has WiFi set up (2.4 GHz only), then try again.")),
+    timeoutMs
+  );
+  try {
+    await listen(firstPort);
+    onListening();
+  } catch (err2) {
+    finish(err2);
+  }
+  return result;
+}
+
 // ../../packages/loader-ui/src/cores-page.js
-var IP_KEY = "papilio.cores.ip";
+var IP_KEY = BOARD_IP_KEY;
 var LAST_CORE_KEY = "papilio.cores.lastWritten";
 function storageGet(key) {
   try {
@@ -7763,6 +8016,7 @@ function initCoresPage(options = {}) {
   const els = {
     ip: doc.getElementById("board-ip"),
     check: doc.getElementById("btn-check-board"),
+    findIp: doc.getElementById("btn-find-ip"),
     boardStatus: doc.getElementById("board-status"),
     cards: doc.getElementById("core-cards"),
     drop: doc.getElementById("drop-zone"),
@@ -7775,6 +8029,7 @@ function initCoresPage(options = {}) {
   let running = null;
   let lastFound = null;
   let busy = false;
+  let findingIp = false;
   const cardEls = /* @__PURE__ */ new Map();
   const chosen = /* @__PURE__ */ new Map();
   const log = (line) => {
@@ -7913,6 +8168,7 @@ function initCoresPage(options = {}) {
       c.pick.classList.toggle("is-disabled", busy || !haveIp);
     }
     els.check.disabled = busy || !haveIp;
+    if (els.findIp) els.findIp.disabled = busy || findingIp;
   }
   function followRunning() {
     if (!running || running.id === lastFound) return;
@@ -8231,6 +8487,38 @@ function initCoresPage(options = {}) {
   els.ip.addEventListener("input", updateButtons);
   els.ip.addEventListener("change", () => checkBoard());
   els.check.addEventListener("click", () => checkBoard());
+  let findIpArmed = false;
+  if (els.findIp && !canFindIpOverUsb()) els.findIp.hidden = true;
+  els.findIp?.addEventListener("click", async () => {
+    if (!findIpArmed) {
+      findIpArmed = true;
+      els.findIp.textContent = "Now click again to pick the port";
+      setStatus(els.boardStatus, "Plug your board into this computer's USB (or check it's plugged in), then click the button again.");
+      return;
+    }
+    findIpArmed = false;
+    els.findIp.textContent = "Find my IP";
+    findingIp = true;
+    updateButtons();
+    try {
+      const found = await findBoardIpOverUsb({
+        log,
+        onListening: () => setStatus(els.boardStatus, "Listening on USB. Press the RESET button on your board.")
+      });
+      els.ip.value = found;
+      storageSet(IP_KEY, found);
+      log(`Found the board at ${found} over USB.`);
+      findingIp = false;
+      updateButtons();
+      await checkBoard();
+    } catch (err2) {
+      log(`Find my IP failed: ${err2.message}`);
+      setStatus(els.boardStatus, err2?.name === "NotFoundError" ? "No port was picked. Click Find my IP to try again." : `Find my IP failed: ${err2.message}`, "error");
+    } finally {
+      findingIp = false;
+      updateButtons();
+    }
+  });
   renderCards();
   fetch(manifestUrl).then((r) => {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
