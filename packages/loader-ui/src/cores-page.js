@@ -39,8 +39,9 @@ import {
   LoadGameStopped,
 } from "@papilio-loader/flasher-core";
 import { setStatus } from "./dom.js";
+import { BOARD_IP_KEY, canFindIpOverUsb, findBoardIpOverUsb } from "./find-ip.js";
 
-const IP_KEY = "papilio.cores.ip";
+const IP_KEY = BOARD_IP_KEY;
 const LAST_CORE_KEY = "papilio.cores.lastWritten";
 
 function storageGet(key) {
@@ -75,6 +76,7 @@ export function initCoresPage(options = {}) {
   const els = {
     ip: doc.getElementById("board-ip"),
     check: doc.getElementById("btn-check-board"),
+    findIp: doc.getElementById("btn-find-ip"),
     boardStatus: doc.getElementById("board-status"),
     cards: doc.getElementById("core-cards"),
     drop: doc.getElementById("drop-zone"),
@@ -88,6 +90,7 @@ export function initCoresPage(options = {}) {
   let running = null; // CoreEntry or null
   let lastFound = null; // id of the core the last check found
   let busy = false;
+  let findingIp = false;
   const cardEls = new Map();
   const chosen = new Map(); // core id -> id of the version chosen on its card (only for cores with more than one)
 
@@ -227,6 +230,7 @@ export function initCoresPage(options = {}) {
       c.pick.classList.toggle("is-disabled", busy || !haveIp);
     }
     els.check.disabled = busy || !haveIp;
+    if (els.findIp) els.findIp.disabled = busy || findingIp;
   }
 
   // ---------------------------------------------------------------- board
@@ -508,6 +512,40 @@ export function initCoresPage(options = {}) {
   els.ip.addEventListener("input", updateButtons);
   els.ip.addEventListener("change", () => checkBoard());
   els.check.addEventListener("click", () => checkBoard());
+
+  // ---------------------------------------------------------------- find IP over USB
+  // Two clicks, as on the Board Recovery page: the port picker only lists ports
+  // the computer already sees, so the first click asks for the cable, and the
+  // second (a fresh click, which the picker needs) opens it.
+  let findIpArmed = false;
+  if (els.findIp && !canFindIpOverUsb()) els.findIp.hidden = true;
+  els.findIp?.addEventListener("click", async () => {
+    if (!findIpArmed) {
+      findIpArmed = true;
+      els.findIp.textContent = "Now click again to pick the port";
+      setStatus(els.boardStatus, "Plug your board into this computer's USB (or check it's plugged in), then click the button again.");
+      return;
+    }
+    findIpArmed = false;
+    els.findIp.textContent = "Find my IP";
+    findingIp = true; updateButtons();
+    try {
+      const found = await findBoardIpOverUsb({
+        log,
+        onListening: () => setStatus(els.boardStatus, "Listening on USB. Press the RESET button on your board."),
+      });
+      els.ip.value = found;
+      storageSet(IP_KEY, found);
+      log(`Found the board at ${found} over USB.`);
+      findingIp = false; updateButtons();
+      await checkBoard();
+    } catch (err) {
+      log(`Find my IP failed: ${err.message}`);
+      setStatus(els.boardStatus, err?.name === "NotFoundError" ? "No port was picked. Click Find my IP to try again." : `Find my IP failed: ${err.message}`, "error");
+    } finally {
+      findingIp = false; updateButtons();
+    }
+  });
 
   // ---------------------------------------------------------------- start
   renderCards();

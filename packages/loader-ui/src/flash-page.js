@@ -38,6 +38,7 @@ import {
   missingSlots,
 } from "@papilio-loader/flasher-core";
 import { makeLogger, setStatus } from "./dom.js";
+import { saveBoardIp } from "./find-ip.js";
 
 export function initFlashPage(doc = document) {
   const els = {
@@ -494,6 +495,7 @@ export function initFlashPage(doc = document) {
 
   function setDeviceIp(ip) {
     deviceIp = ip;
+    saveBoardIp(ip); // so the Cores page already has it
     ipSeq += 1;
     els.deviceIp.textContent = ip;
     setStatus(els.statusWifi, `Board connected — IP ${ip}`, "ok");
