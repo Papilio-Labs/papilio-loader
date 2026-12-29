@@ -14,7 +14,7 @@ afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn()
 type Cmd = { module: string; command: string; help: string; readOnly: boolean; args: Array<{ name: string; type: string; required: boolean; help: string }>; hidden?: boolean };
 
 // A fake Papilio OS app: speaks the "@papilio {json}" protocol the firmware speaks (papilio_os 0.4.0).
-function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[]; failList?: boolean } = {}) {
+function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[]; failList?: boolean; failListTimes?: number } = {}) {
   const commands: Cmd[] = [
     { module: "sys", command: "info", help: "Firmware info", readOnly: true, args: [] },
     { module: "sys", command: "pause", help: "Pause", readOnly: false, args: [] },
@@ -43,7 +43,7 @@ function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[
     if (options.silent) return;
     if (req.op === "hello") return reply({ id: req.id, ok: true, protocol: 1, os: "0.4.0", build: "test", readOnly: false, commands: commands.length, paused, breakpoints, uptimeMs: 1 });
     if (req.op === "list") {
-      if (options.failList) return reply({ id: req.id, ok: false, status: "busy" });
+      if (options.failList || (options.failListTimes ?? 0) > 0) { if (options.failListTimes) options.failListTimes--; return reply({ id: req.id, ok: false, status: "busy" }); }
       const visible = commands.filter((c) => !c.hidden);
       const from = req.from ?? 0;
       const size = options.pageSize ?? 100;
@@ -322,6 +322,16 @@ describe("review fixes", () => {
     expect(manager.current.ready).toBe(false);
     await client.callTool({ name: "app_connect", arguments: {} });
     expect(device.state.opens).toBe(2);   // reconnected from scratch, not reused
+  });
+
+  it("asks again when the app restarts during command discovery", async () => {
+    const device = fakeDevice({ failListTimes: 1 });
+    const manager = managerFor(device);
+    const session = await manager.ensureApp();
+    expect(session.ready).toBe(true);
+    expect(session.commands.length).toBeGreaterThan(0);
+    expect(device.state.opens).toBe(1);
+    await manager.disconnect();
   });
 
   it("flushes console text that has no newline", async () => {

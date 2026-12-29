@@ -71,7 +71,7 @@ export type AppTransportFactory = (path: string) => Promise<AppTransport>;
 
 export const serialTransportFactory: AppTransportFactory = async (path) => {
   // Open without touching DTR/RTS: changing them on the native USB port resets the ESP32.
-  const port = new SerialPort({ path, baudRate: 115200, autoOpen: false });
+  const port = new SerialPort({ path, baudRate: 115200, autoOpen: false, hupcl: false });
   try {
     await new Promise<void>((resolve, reject) => port.open((error) => (error ? reject(error) : resolve())));
   } catch (error) {
@@ -202,7 +202,25 @@ export class AppSession extends EventEmitter {
       this.firmware = "papilio-os";
       if (this.protocolSupported) {
         try {
-          await this.refreshCommands();
+          // Opening the port can reset the board (native USB); if the app restarts mid-discovery, ask again.
+          for (let attempt = 0; ; attempt++) {
+            try {
+              await this.refreshCommands();
+              break;
+            } catch (error) {
+              if (attempt >= 2 || this.transport !== transport) throw error;
+              const retryDeadline = Date.now() + 6000;
+              let again: AppReply | null = null;
+              while (!again && Date.now() < retryDeadline && this.transport === transport) {
+                try {
+                  again = await this.requestRaw({ op: "hello" }, 1000);
+                } catch {
+                  // still restarting
+                }
+              }
+              if (again?.ok) this.hello = again as unknown as AppHello;
+            }
+          }
         } catch (error) {
           // Leave nothing half-initialised: the next connect starts from scratch and retries discovery.
           const message = error instanceof Error ? error.message : String(error);
