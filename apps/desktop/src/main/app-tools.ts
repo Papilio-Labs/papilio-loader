@@ -84,6 +84,13 @@ function replyResult(reply: AppReply): ToolResult {
   return text(`The app refused or failed the command (status: ${reply.status ?? "unknown"})${detail}`, true);
 }
 
+/** The wb commands print "Error: ..." and still return ok, so their wrappers turn that into a tool error. */
+function wbResult(reply: AppReply): ToolResult {
+  const output = reply.output ?? "";
+  if (reply.ok && /^\s*Error:/m.test(output)) return text(output.trim(), true);
+  return replyResult(reply);
+}
+
 function compileRegex(pattern: string, ignoreCase: boolean): RegExp {
   try {
     return new RegExp(pattern, ignoreCase ? "i" : "");
@@ -270,7 +277,7 @@ export function registerAppTools(server: McpServer, options: AppToolsOptions): v
         const reply = await session.call("wb", "read", [hexAddress(address), ...(width ? [String(width)] : [])]);
         const m = /^(0x[0-9A-Fa-f]+) \[(\d+)\] = (0x[0-9A-Fa-f]+) \((\d+)\)/m.exec(reply.output ?? "");
         if (reply.ok && m) return text({ address: m[1], width: Number(m[2]), value: Number(m[4]), hex: m[3] });
-        return replyResult(reply);
+        return wbResult(reply);
       })
   );
 
@@ -282,7 +289,7 @@ export function registerAppTools(server: McpServer, options: AppToolsOptions): v
       annotations: changes,
     },
     async ({ address, value, width }) =>
-      run(async (session) => replyResult(await session.call("wb", "write", [hexAddress(address), hexAddress(value), ...(width ? [String(width)] : [])])))
+      run(async (session) => wbResult(await session.call("wb", "write", [hexAddress(address), hexAddress(value), ...(width ? [String(width)] : [])])))
   );
 
   server.registerTool(
@@ -293,7 +300,7 @@ export function registerAppTools(server: McpServer, options: AppToolsOptions): v
       annotations: readOnly,
     },
     async ({ address, count, width }) =>
-      run(async (session) => replyResult(await session.call("wb", "dump", [hexAddress(address), String(count), ...(width ? [String(width)] : [])])))
+      run(async (session) => wbResult(await session.call("wb", "dump", [hexAddress(address), String(count), ...(width ? [String(width)] : [])])))
   );
 
   // ---- Pause and breakpoints ----------------------------------------------------------

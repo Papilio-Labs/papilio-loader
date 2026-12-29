@@ -14,7 +14,7 @@ afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn()
 type Cmd = { module: string; command: string; help: string; readOnly: boolean; args: Array<{ name: string; type: string; required: boolean; help: string }>; hidden?: boolean };
 
 // A fake Papilio OS app: speaks the "@papilio {json}" protocol the firmware speaks (papilio_os 0.4.0).
-function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[] } = {}) {
+function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[]; failList?: boolean } = {}) {
   const commands: Cmd[] = [
     { module: "sys", command: "info", help: "Firmware info", readOnly: true, args: [] },
     { module: "sys", command: "pause", help: "Pause", readOnly: false, args: [] },
@@ -43,6 +43,7 @@ function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[
     if (options.silent) return;
     if (req.op === "hello") return reply({ id: req.id, ok: true, protocol: 1, os: "0.4.0", build: "test", readOnly: false, commands: commands.length, paused, breakpoints, uptimeMs: 1 });
     if (req.op === "list") {
+      if (options.failList) return reply({ id: req.id, ok: false, status: "busy" });
       const visible = commands.filter((c) => !c.hidden);
       const from = req.from ?? 0;
       const size = options.pageSize ?? 100;
@@ -58,6 +59,7 @@ function fakeDevice(options: { silent?: boolean; pageSize?: number; extra?: Cmd[
       if (cmd.hidden) return reply({ id: req.id, ok: false, status: "hidden", output: "" });
       const ok = (output: string) => reply({ id: req.id, ok: true, status: "ok", output });
       if (m === "wb" && c === "read") { const v = memory.get(Number(a[0])) ?? 0; return ok(`0x${Number(a[0]).toString(16).toUpperCase().padStart(4, "0")} [${a[1] ?? 8}] = 0x${v.toString(16).toUpperCase().padStart(2, "0")} (${v})\n`); }
+      if (m === "wb" && c === "write" && Number(a[1]) > 255) return ok("Error: value 0x" + Number(a[1]).toString(16).toUpperCase() + " does not fit in 8 bits\n");
       if (m === "wb" && c === "write") { memory.set(Number(a[0]), Number(a[1])); state.writes++; return ok(`0x${Number(a[0]).toString(16).toUpperCase().padStart(4, "0")} [8] <= 0x${Number(a[1]).toString(16).toUpperCase()}\n`); }
       if (m === "wb" && c === "dump") return ok("0x0000: 00 01 02\n");
       if (m === "rgbled") return ok(`LED set to ${a.join(",")}\n`);
@@ -295,5 +297,113 @@ describe("releasing the port around board resets", () => {
     const restore = await manager.suspendForReset();
     await restore();
     expect(device.state.opens).toBe(0);
+  });
+});
+
+describe("review fixes", () => {
+  it("ignores a non-object protocol line instead of crashing", async () => {
+    const device = fakeDevice();
+    const { client } = await connect(managerFor(device));
+    await client.callTool({ name: "app_connect", arguments: {} });
+    device.print("@papilio null\n@papilio 5\n@papilio [1]\n");
+    await tick();
+    const log = json(await client.callTool({ name: "app_log_read", arguments: {} }));
+    expect(log.lines.join("\n")).toContain("@papilio null");
+    expect(json(await client.callTool({ name: "app_status", arguments: {} })).connected).toBe(true);
+  });
+
+  it("a failed command discovery leaves nothing connected, and the next connect retries", async () => {
+    const device = fakeDevice({ failList: true });
+    const manager = managerFor(device);
+    const { client } = await connect(manager);
+    const failed = await client.callTool({ name: "app_connect", arguments: {} });
+    expect(failed.isError).toBe(true);
+    expect(manager.current.connected).toBe(false);
+    expect(manager.current.ready).toBe(false);
+    await client.callTool({ name: "app_connect", arguments: {} });
+    expect(device.state.opens).toBe(2);   // reconnected from scratch, not reused
+  });
+
+  it("flushes console text that has no newline", async () => {
+    const device = fakeDevice();
+    const { client } = await connect(managerFor(device));
+    await client.callTool({ name: "app_connect", arguments: {} });
+    device.print("no newline here");
+    await tick(300);
+    const log = json(await client.callTool({ name: "app_log_read", arguments: {} }));
+    expect(log.lines.join("\n")).toContain("no newline here");
+    device.print("tail before disconnect");
+    await client.callTool({ name: "app_disconnect", arguments: {} });
+    const after = json(await client.callTool({ name: "app_log_read", arguments: {} }));
+    expect(after.lines.join("\n")).toContain("tail before disconnect");
+  });
+
+  it("concurrent connects share one connection", async () => {
+    const device = fakeDevice();
+    const manager = managerFor(device);
+    const [a, b, c] = await Promise.all([manager.ensureApp(), manager.ensureApp(), manager.ensureApp()]);
+    expect(a).toBe(b);
+    expect(b).toBe(c);
+    expect(a.ready).toBe(true);
+    expect(a.commands.length).toBeGreaterThan(0);
+    expect(device.state.opens).toBe(1);
+    await manager.disconnect();
+  });
+
+  it("does not reopen the port while a reset tool is running", async () => {
+    const device = fakeDevice();
+    const manager = managerFor(device);
+    await manager.ensure();
+    const restore = await manager.suspendForReset();
+    let connected = false;
+    const waiting = manager.ensure().then(() => { connected = true; });
+    await tick(80);
+    expect(connected).toBe(false);
+    expect(device.state.opens).toBe(1);
+    await restore();
+    await waiting;
+    expect(device.state.opens).toBe(2);   // restored once, and the waiting caller reused it
+    await manager.disconnect();
+  });
+
+  it("overlapping resets restore the session once, after the last one", async () => {
+    const device = fakeDevice();
+    const manager = managerFor(device);
+    await manager.ensure();
+    const first = await manager.suspendForReset();
+    const second = await manager.suspendForReset();
+    await first();
+    expect(manager.current.connected).toBe(false);   // second reset still running
+    await second();
+    expect(manager.current.ready).toBe(true);
+    expect(device.state.opens).toBe(2);
+    await manager.disconnect();
+  });
+
+  it("an explicit disconnect cancels a pending restore", async () => {
+    const device = fakeDevice();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const manager = managerFor(device, { findSameBoard: async (path) => { await gate; return { path }; } });
+    await manager.ensure();
+    const restore = await manager.suspendForReset();
+    const restored = restore();
+    await tick(30);
+    const disconnecting = manager.disconnect();
+    release();
+    await Promise.all([restored, disconnecting]);
+    expect(manager.current.connected).toBe(false);
+    expect(device.state.opens).toBe(1);
+  });
+
+  it("reports a bus write the firmware rejected as a tool error", async () => {
+    const device = fakeDevice();
+    const { client } = await connect(managerFor(device));
+    await client.callTool({ name: "app_connect", arguments: {} });
+    const result = await client.callTool({ name: "wishbone_write", arguments: { address: 0, value: 256, width: 8 } });
+    expect(result.isError).toBe(true);
+    expect(body(result)).toContain("does not fit");
+    const other = await client.callTool({ name: "app_call", arguments: { module: "rgbled", command: "setrgb", args: [1, 2, 3] } });
+    expect(other.isError).toBeFalsy();
   });
 });

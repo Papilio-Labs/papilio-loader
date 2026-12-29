@@ -113,6 +113,7 @@ export class AppSession extends EventEmitter {
   readonly log = new LogHistory(2000);
   private transport: AppTransport | null = null;
   private buffer = "";
+  private idleTimer: NodeJS.Timeout | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, { resolve: (reply: AppReply) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -130,6 +131,11 @@ export class AppSession extends EventEmitter {
 
   get connected(): boolean {
     return this.transport !== null;
+  }
+
+  /** Connected and the handshake (hello and command list) has finished. */
+  get ready(): boolean {
+    return this.transport !== null && this.firmware !== "unknown";
   }
 
   get protocolSupported(): boolean {
@@ -158,6 +164,7 @@ export class AppSession extends EventEmitter {
   /** Open the port and probe. Resolves when the firmware role is known. */
   async connect(path: string, options: { helloTimeoutMs?: number } = {}): Promise<AppSessionStatus> {
     if (this.transport) await this.disconnect();
+    this.flushText(true);
     this.lastError = null;
     this.path = path;
     this.firmware = "unknown";
@@ -193,8 +200,18 @@ export class AppSession extends EventEmitter {
     if (hello && hello.ok) {
       this.hello = hello as unknown as AppHello;
       this.firmware = "papilio-os";
-      if (this.protocolSupported) await this.refreshCommands();
-      else this.lastError = `The app speaks machine protocol ${this.hello.protocol}; this Loader supports ${APP_PROTOCOL}. Update the Loader.`;
+      if (this.protocolSupported) {
+        try {
+          await this.refreshCommands();
+        } catch (error) {
+          // Leave nothing half-initialised: the next connect starts from scratch and retries discovery.
+          const message = error instanceof Error ? error.message : String(error);
+          await this.disconnect();
+          this.lastError = `command discovery failed: ${message}`;
+          this.emit("changed");
+          throw new Error(this.lastError);
+        }
+      } else this.lastError = `The app speaks machine protocol ${this.hello.protocol}; this Loader supports ${APP_PROTOCOL}. Update the Loader.`;
     } else {
       this.firmware = "not-papilio-os";
     }
@@ -209,6 +226,7 @@ export class AppSession extends EventEmitter {
     this.hello = null;
     this.commands = [];
     this.rejectAll(new Error("disconnected"));
+    this.flushText(true);
     this.log.flushPending();
     if (transport) await transport.close().catch(() => undefined);
     this.emit("changed");
@@ -222,6 +240,7 @@ export class AppSession extends EventEmitter {
     this.hello = null;
     this.commands = [];
     this.rejectAll(new Error("The serial port closed."));
+    this.flushText(true);
     this.emit("changed");
   }
 
@@ -245,6 +264,25 @@ export class AppSession extends EventEmitter {
       this.log.push(this.source, this.buffer);
       this.buffer = "";
     }
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = this.buffer ? setTimeout(() => this.flushText(false), 150) : null;
+  }
+
+  /**
+   * Console text that never got a newline (Serial.print) goes to the log once the line has been idle.
+   * An incomplete machine frame (it starts with, or is a start of, "@papilio ") is kept for its newline,
+   * unless the session is being torn down.
+   */
+  private flushText(force: boolean): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (!this.buffer) return;
+    const partialFrame = this.buffer.includes(APP_PREFIX) || APP_PREFIX.startsWith(this.buffer);
+    if (partialFrame && !force) return;
+    if (!partialFrame) this.log.push(this.source, this.buffer);
+    this.buffer = "";
   }
 
   private handleLine(line: string): void {
@@ -256,7 +294,12 @@ export class AppSession extends EventEmitter {
     if (at > 0) this.log.push(this.source, line.slice(0, at));
     let message: Record<string, unknown>;
     try {
-      message = JSON.parse(line.slice(at + APP_PREFIX.length));
+      const parsed: unknown = JSON.parse(line.slice(at + APP_PREFIX.length));
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        this.log.push(this.source, line);
+        return;
+      }
+      message = parsed as Record<string, unknown>;
     } catch {
       this.log.push(this.source, line);
       return;
@@ -381,12 +424,38 @@ export class AppSessionManager extends EventEmitter {
     return this.session;
   }
 
-  /** Connect (or reuse the open session). */
+  private lock: Promise<unknown> = Promise.resolve();
+  private resetting = 0;
+  private resetWaiters: Array<() => void> = [];
+  private generation = 0;
+  private savedPath: string | null = null;
+  private restoring: Promise<void> | null = null;
+
+  /** Port changes (connect, disconnect, reset suspend, restore) run one at a time. */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lock.then(fn, fn);
+    this.lock = run.catch(() => undefined);
+    return run;
+  }
+
+  private async waitForResets(): Promise<void> {
+    while (this.resetting > 0) await new Promise<void>((resolve) => this.resetWaiters.push(resolve));
+    await this.restoring?.catch(() => undefined);
+  }
+
+  /** Connect (or reuse the initialised session). Waits for board resets in flight; concurrent callers share one connection. */
   async ensure(explicitPath?: string): Promise<AppSession> {
-    if (this.session.connected && (!explicitPath || explicitPath === this.session.path)) return this.session;
-    const { path } = await this.deps.selectPort(explicitPath);
-    await this.session.connect(path, { helloTimeoutMs: this.deps.helloTimeoutMs });
-    return this.session;
+    for (;;) {
+      await this.waitForResets();
+      const session = await this.exclusive(async () => {
+        if (this.resetting > 0) return null; // a reset started meanwhile: wait for it, then try again
+        if (this.session.ready && (!explicitPath || explicitPath === this.session.path)) return this.session;
+        const { path } = await this.deps.selectPort(explicitPath);
+        await this.session.connect(path, { helloTimeoutMs: this.deps.helloTimeoutMs });
+        return this.session;
+      });
+      if (session) return session;
+    }
   }
 
   /** A connected Papilio OS app, or an error that says what is running instead. */
@@ -401,39 +470,69 @@ export class AppSessionManager extends EventEmitter {
     return session;
   }
 
+  /** Explicit disconnect: also cancels a reconnect that is waiting for the board to come back. */
   async disconnect(): Promise<void> {
-    await this.session.disconnect();
+    this.generation++;
+    this.savedPath = null;
+    await this.restoring?.catch(() => undefined);
+    await this.exclusive(() => this.session.disconnect());
   }
 
-  private generation = 0;
-  private restoring: Promise<void> | null = null;
-
   /**
-   * Call before anything that resets or re-enters firmware. Closes the port if the session is open and
-   * returns a function that reconnects to the same board afterwards (best effort, never throws). A later
-   * suspend cancels a reconnect that has not finished, so two board operations never fight for the port.
+   * Call before anything that resets or re-enters firmware. Closes the port and returns a function that
+   * reconnects to the same board afterwards (best effort, never throws; calling it twice does nothing).
+   * While any reset is in flight, connecting waits; the last one to finish restores the session once.
    */
   async suspendForReset(): Promise<() => Promise<void>> {
-    this.generation++;
-    await this.restoring?.catch(() => undefined);
-    if (!this.session.connected) return async () => undefined;
-    const path = this.session.path as string;
-    await this.session.disconnect();
-    const generation = ++this.generation;
+    this.resetting++;
+    try {
+      await this.restoring?.catch(() => undefined);
+      await this.exclusive(async () => {
+        if (this.session.connected) {
+          this.savedPath ??= this.session.path;
+          await this.session.disconnect();
+        }
+      });
+    } catch (error) {
+      this.finishReset();
+      throw error;
+    }
+    let done = false;
     return async () => {
-      const run = (async () => {
+      if (done) return;
+      done = true;
+      this.resetting--;
+      if (this.resetting > 0) return;
+      const path = this.savedPath;
+      if (!path) {
+        this.finishReset(true);
+        return;
+      }
+      const generation = this.generation;
+      const run = this.exclusive(async () => {
         try {
           const found = this.deps.findSameBoard ? await this.deps.findSameBoard(path) : { path };
-          if (generation !== this.generation) return;
+          if (generation !== this.generation || this.resetting > 0) return;
+          this.savedPath = null;
           await this.session.connect(found.path, { helloTimeoutMs: this.deps.helloTimeoutMs ?? 6000 });
         } catch (error) {
+          if (generation === this.generation && this.resetting === 0) this.savedPath = null;
           this.session.lastError = `could not reconnect after the board reset: ${error instanceof Error ? error.message : String(error)}`;
           this.emit("changed");
         }
-      })();
+      });
       this.restoring = run;
-      await run;
-      if (this.restoring === run) this.restoring = null;
+      try {
+        await run;
+      } finally {
+        if (this.restoring === run) this.restoring = null;
+        this.finishReset(true);
+      }
     };
+  }
+
+  private finishReset(alreadyCounted = false): void {
+    if (!alreadyCounted) this.resetting--;
+    if (this.resetting === 0) this.resetWaiters.splice(0).forEach((resolve) => resolve());
   }
 }
