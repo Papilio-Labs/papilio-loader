@@ -42,6 +42,7 @@ import {
   type NodeSerialPortInfo,
 } from "./node-serial-adapter.js";
 import { AppSessionManager } from "./app-session.js";
+import { registerCaptureTools, type CaptureToolsOptions } from "./capture-tools.js";
 import { registerAppTools } from "./app-tools.js";
 import { registerBoardTools } from "./board-tools.js";
 import { registerCoreTools } from "./core-tools.js";
@@ -53,6 +54,8 @@ const DEFAULT_HTTP_PORT = 3232;
 const DEFAULT_APP_ID = "papilio-loader";
 
 export interface McpServerOptions {
+  /** Test hooks for the HDMI capture tools. */
+  capture?: Partial<Pick<CaptureToolsOptions, "obs" | "ffmpeg" | "env">>;
   appDataRoot?: string;
   // WiFi log capture shared by the board tools. Defaults to the process-wide
   // singleton, which the Loader's WiFi log window also uses.
@@ -980,6 +983,7 @@ export function createServer(options: McpServerOptions = {}): McpServer {
   registerBoardTools(server, options.wifiLog ?? wifiLogManager);
   registerCoreTools(server, { poster: createNodePoster() });
   registerAppTools(server, { manager: appSessions });
+  registerCaptureTools(server, { settingsFile: path.join(appDataDirectory, "capture-settings.json"), ...options.capture });
 
   return server;
 }
