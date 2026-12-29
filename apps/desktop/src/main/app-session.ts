@@ -386,6 +386,10 @@ export class AppSession extends EventEmitter {
   }
 
   async call(module: string, command: string, args: string[] = [], timeoutMs = 6000): Promise<AppReply> {
+    if (args.some((arg) => /[\r\n]/.test(arg))) throw new Error("Command arguments cannot contain line breaks.");
+    // The args form cannot carry a space. A command that takes the rest of the line (hdmi text Hello world)
+    // gets the whole line instead, which the app splits on spaces itself.
+    if (args.some((arg) => /\s/.test(arg))) return this.callLine([module, command, ...args].filter(Boolean).join(" "), timeoutMs);
     const reply = await this.request({ op: "call", module, command, args }, timeoutMs);
     this.noteResult(`${module} ${command}`, reply);
     return reply;
