@@ -169,6 +169,18 @@ describe("app session tools", () => {
     expect(device.calls).toEqual(["rgbled setrgb 25 0 25", "rgbled setrgb 25 0 25", "rgbled setrgb 25 0 25"]);
   });
 
+  it("sends an argument with spaces as a whole line, and refuses line breaks", async () => {
+    const device = fakeDevice({ extra: [{ module: "hdmi", command: "text", help: "Write text", readOnly: false, args: [{ name: "message", type: "string", required: true, help: "Text" }] }] });
+    const { client } = await connect(managerFor(device));
+    await client.callTool({ name: "app_connect", arguments: {} });
+    await tick();
+    const ok = await client.callTool({ name: "hdmi_text", arguments: { message: "Hello from Claude" } });
+    expect(ok.isError).toBeFalsy();
+    expect(device.calls).toContain("hdmi text Hello from Claude");
+    const bad = await client.callTool({ name: "hdmi_text", arguments: { message: "a\nb" } });
+    expect(bad.isError).toBe(true);
+  });
+
   it("reads and writes the bus with wishbone_*", async () => {
     const device = fakeDevice();
     const { client } = await connect(managerFor(device));
