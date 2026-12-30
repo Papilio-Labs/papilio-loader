@@ -18,8 +18,8 @@ import type { AppReply, AppSession, AppSessionManager } from "./app-session.js";
 
 export const CAPTURE_RATE = 48000;
 export const CAPTURE_MAX_SAMPLES = 4096;
-/** Samples this close to full scale count as clipped (the limiter holds the mix at 32767 = 0x3FFFF). */
-export const CLIP_LEVEL = 32640;
+/** Samples this close to full scale count as clipped. The limiter holds the mix at 0x3FFFF, which the master volume (255/256) brings to 32511 in the capture. */
+export const CLIP_LEVEL = 32500;
 /** Samples per capread: 400 samples are 800 bytes, 1068 base64 characters, which fits the 1200 bytes of a reply. */
 export const PAGE_SAMPLES = 400;
 
@@ -300,7 +300,7 @@ export function registerAudioTools(server: McpServer, options: AudioToolsOptions
       description: [
         "Record up to 4096 samples (85 ms at 48 kHz) of what the board's audio gateware produces and analyse them, so a sound can be checked without a speaker.",
         "Source: mix (the mixer output, what the jack and the HDMI audio carry), sid, ym or pokey (the chip output before the mixer).",
-        "Returns peak, RMS (about the mean), DC offset, the dominant frequency (FFT), a clipping count (samples within 0.4 % of full scale), the gateware's own PEAK, AVG and CLIP, and optionally writes a WAV file.",
+        "Returns peak, RMS (about the mean), DC offset, the dominant frequency (FFT), a clipping count (samples within 1 % of full scale), the gateware's own PEAK, AVG (a 4096-sample block average that can lag a source change) and CLIP, and optionally writes a WAV file.",
         "The YM2149 and POKEY cores are unipolar: their silence is -32768, so look at rms and dominant_frequency_hz, not at peak.",
         "Needs a Papilio OS app with papilio_wishbone_audio 0.3.0 or later (the `audio caparm`, `audio capstatus`, `audio capread` commands) and the audio gateware version 2. Start a sound first (audio_sid, audio_ym, audio_pokey).",
       ].join(" "),
