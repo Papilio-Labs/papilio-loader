@@ -301,7 +301,7 @@ export function registerAudioTools(server: McpServer, options: AudioToolsOptions
         "Record up to 4096 samples (85 ms at 48 kHz) of what the board's audio gateware produces and analyse them, so a sound can be checked without a speaker.",
         "Source: mix (the mixer output, what the jack and the HDMI audio carry), sid, ym or pokey (the chip output before the mixer).",
         "Returns peak, RMS (about the mean), DC offset, the dominant frequency (FFT), a clipping count (samples within 1 % of full scale), the gateware's own PEAK, AVG (a 4096-sample block average that can lag a source change) and CLIP, and optionally writes a WAV file.",
-        "The YM2149 and POKEY cores are unipolar: their silence is -32768, so look at rms and dominant_frequency_hz, not at peak.",
+        "The YM2149 and POKEY cores are unipolar. With the gateware's DC removal on (the default of 0.3.0, status dc=1) their captures are centred like the others; with it off (audio dc off) their silence is -32768, so look at rms and dominant_frequency_hz, not at peak.",
         "Needs a Papilio OS app with papilio_wishbone_audio 0.3.0 or later (the `audio caparm`, `audio capstatus`, `audio capread` commands) and the audio gateware version 2. Start a sound first (audio_sid, audio_ym, audio_pokey).",
       ].join(" "),
       inputSchema: {
@@ -318,7 +318,7 @@ export function registerAudioTools(server: McpServer, options: AudioToolsOptions
       try {
         const session = await options.manager.ensureApp(options.defaultPort?.());
         const capture = await runCapture(session, { source, samples, threshold, timeoutMs: timeout_seconds * 1000 });
-        const analysis = analyseCapture(capture.samples, source === "ym" || source === "pokey");
+        const analysis = analyseCapture(capture.samples, (source === "ym" || source === "pokey") && capture.status.dc !== "1");
         const result: Record<string, unknown> = {
           success: true,
           source,
