@@ -44,6 +44,7 @@ import {
 import { AppSessionManager } from "./app-session.js";
 import { registerCaptureTools, type CaptureToolsOptions } from "./capture-tools.js";
 import { registerAppTools } from "./app-tools.js";
+import { registerAudioTools } from "./audio-tools.js";
 import { registerBoardTools } from "./board-tools.js";
 import { registerCoreTools } from "./core-tools.js";
 import { wifiLogManager, type WifiLogManager } from "./wifi-log.js";
@@ -982,6 +983,8 @@ export function createServer(options: McpServerOptions = {}): McpServer {
 
   registerBoardTools(server, options.wifiLog ?? wifiLogManager);
   registerCoreTools(server, { poster: createNodePoster() });
+  // before registerAppTools: its generated tools skip names that are taken, so `audio capture` becomes audio_capture_cmd
+  registerAudioTools(server, { manager: appSessions });
   registerAppTools(server, { manager: appSessions });
   registerCaptureTools(server, { settingsFile: path.join(appDataDirectory, "capture-settings.json"), ...options.capture });
 
