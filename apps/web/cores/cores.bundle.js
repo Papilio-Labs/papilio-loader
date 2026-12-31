@@ -5805,6 +5805,21 @@ var cores_default = {
       preinstall: true
     },
     {
+      id: "gameboy",
+      name: "Game Boy / Game Boy Color",
+      repo: "Papilio-Retrocade/open-pocket-gbc",
+      tagPattern: "-retrocade$",
+      assetPattern: "gb_retrocade\\.bin$",
+      companion: { coreId: 0, xmlName: "GameBoy" },
+      romDir: "gameboy",
+      games: [
+        { ext: ["gb", "gbc"], kind: "cartridge", label: "Cartridge" }
+      ],
+      bios: [],
+      license: "GPL-3.0",
+      preinstall: true
+    },
+    {
       id: "atari800",
       name: "Atari 800XL",
       repo: "Papilio-Retrocade/Atari800Nano",
