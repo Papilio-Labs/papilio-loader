@@ -5820,6 +5820,23 @@ var cores_default = {
       preinstall: true
     },
     {
+      id: "atari800",
+      name: "Atari 800XL",
+      repo: "Papilio-Retrocade/Atari800Nano",
+      tagPattern: "-retrocade$",
+      assetPattern: "atari800-retrocade\\.bin$",
+      companion: { coreId: 0, xmlName: "Atari800" },
+      romDir: "atari800",
+      games: [
+        { ext: ["atr", "xfd"], kind: "floppy", label: "Disk image" },
+        { ext: ["xex"], kind: "program", label: "XEX program" },
+        { ext: ["car", "rom"], kind: "cartridge", label: "Cartridge" }
+      ],
+      bios: [],
+      license: "Non-commercial (Mark Watson, Atari800Core)",
+      preinstall: false
+    },
+    {
       id: "nes",
       name: "Nintendo (NES)",
       repo: "Papilio-Retrocade/nestang",
