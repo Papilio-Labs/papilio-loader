@@ -22,8 +22,11 @@ files:
 extraResources:
   - from: ../web
     to: web
-  - from: build/tray.png
-    to: icons/tray.png
+  # Tray and Linux window icons, read by main/index.ts at runtime.
+  - from: build/tray
+    to: icons
+  - from: build/icons/256x256.png
+    to: icons/window.png
 win:
   target:
     - target: nsis
@@ -60,7 +63,7 @@ linux:
     - target: deb
       arch:
         - x64
-  icon: build/icon.png
+  icon: build/icons
   category: Development
   executableName: papilio-loader
   artifactName: "Papilio-Loader-${version}-linux-${arch}.${ext}"

@@ -21,7 +21,7 @@ export const MAX_ZIP_TOTAL_BYTES = 256 * MB;
 const UNZIP_FIRST = "Unzip this one first and drop the image itself.";
 
 /** Disk formats: several of these in one zip are the disks of one game. */
-const DISK_EXTS = new Set(["d64", "g64", "adf", "st", "dsk", "nib", "jv1", "do", "po"]);
+const DISK_EXTS = new Set(["d64", "g64", "adf", "st", "dsk", "nib", "jv1", "do", "po", "atr", "xfd"]);
 
 export interface ZipChoice {
   /** The file's path inside the zip; pass it back as innerFile to load it. */
@@ -115,6 +115,11 @@ function verdict(file: UnpackedGame, catalog: CoreCatalog): { stop: ZipIdentity 
 export interface IdentifyZipOptions {
   /** Load this file of the zip (a path from a "choose" answer) and nothing else. */
   innerFile?: string;
+  /**
+   * The system the owner picked (a card's "Load a game", MCP core=): when the zip holds files for it, only those
+   * count, so a collection zip with games for several systems still loads the one for this system.
+   */
+  forCore?: CoreEntry;
   catalog?: CoreCatalog;
 }
 
@@ -131,13 +136,13 @@ export async function identifyZip(fileName: string, zips: ZipFile[], opts: Ident
       if (arcade.kind === "game") return { kind: "arcade", identity: arcade };
     }
     if (zips.length !== 1) return unknown("Drop one zip at a time. Several zips only work together for an arcade game's MAME set, and these don't match one.");
-    return await identifyConsoleZip(fileName, zips[0], opts.innerFile, catalog);
+    return await identifyConsoleZip(fileName, zips[0], opts.innerFile, catalog, opts.forCore);
   } catch (err) {
     return unknown(`${fileName}: ${err instanceof Error ? err.message : err}`);
   }
 }
 
-async function identifyConsoleZip(fileName: string, zip: ZipFile, innerFile: string | undefined, catalog: CoreCatalog): Promise<ZipIdentity> {
+async function identifyConsoleZip(fileName: string, zip: ZipFile, innerFile: string | undefined, catalog: CoreCatalog, forCore?: CoreEntry): Promise<ZipIdentity> {
   const total = zip.entries.reduce((n, e) => n + e.size, 0);
   if (total > MAX_ZIP_TOTAL_BYTES) {
     return unknown(`${fileName} unpacks to ${Math.round(total / MB)} MB, more than the ${MAX_ZIP_TOTAL_BYTES / MB} MB this page opens from one zip. ${UNZIP_FIRST}`);
@@ -147,7 +152,12 @@ async function identifyConsoleZip(fileName: string, zip: ZipFile, innerFile: str
   const usable = zip.entries.filter((e) => !isIgnoredZipFile(e.name));
   let wanted = usable;
   if (innerFile) {
+    // By path, or by file name alone when that is unique (the MCP zip_entry form).
     wanted = zip.entries.filter((e) => e.name === innerFile);
+    if (!wanted.length) {
+      const byBase = zip.entries.filter((e) => baseName(e.name) === innerFile);
+      if (byBase.length === 1) wanted = byBase;
+    }
     if (!wanted.length) return unknown(`${fileName} has no file called ${innerFile}. It holds: ${describeEntries(usable)}.`);
   }
 
@@ -165,6 +175,11 @@ async function identifyConsoleZip(fileName: string, zip: ZipFile, innerFile: str
     }
     if (entry.size > MAX_ZIP_FILE_BYTES) { tooBig ??= entry; continue; }
     cands.push({ entry, ext, cores });
+  }
+
+  if (forCore && !innerFile) {
+    const mine = cands.filter((c) => c.cores.some((x) => x.core.id === (forCore.variantOf ?? forCore.id)));
+    if (mine.length) cands.splice(0, cands.length, ...mine);
   }
 
   if (!cands.length) {

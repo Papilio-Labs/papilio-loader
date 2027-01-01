@@ -70,7 +70,13 @@
         <label for="board-ip"><strong>Board IP address</strong></label>
         <input id="board-ip" type="text" inputmode="decimal" placeholder="192.168.1.50" autocomplete="off">
         <button id="btn-check-board" class="btn btn-outline" disabled>Check board</button>
+        <button id="btn-find-ip" class="btn btn-outline">Find my IP</button>
       </div>
+      <p class="flash-step-desc" id="find-ip-help">
+        Don't know the IP? In Chrome or Edge, plug the board into this computer's USB, click
+        <em>Find my IP</em> and press RESET on the board. Or open the board's on-screen menu: the IP
+        shows on its bottom line. Your router's list of connected devices shows it too.
+      </p>
       <p class="flash-status" id="board-status"></p>
     </section>
 

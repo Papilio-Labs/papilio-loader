@@ -285,14 +285,15 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
       ip: z.string().regex(IPV4, "Expected an IPv4 address such as 10.0.4.21"),
       file_path: z.string().min(1),
       core: z.enum(coreIds).optional().describe("Which system the game is for. Omit to detect it from the file."),
-      inner_file: z.string().optional().describe("Zips only: the path of the game inside the zip, when the zip holds several games (the answer to a first call lists them)."),
+      inner_file: z.string().optional().describe("Zips only: the game inside the zip, by path or file name, when the zip holds several games (the answer to a first call lists them). Not for arcade sets, which stay zipped."),
       extra_files: z.array(z.string().min(1)).optional().describe("Arcade only: more MAME zips of the same game (Galaga also needs namco51.zip and namco54.zip)."),
+      zip_entry: z.string().optional().describe("Same as inner_file (kept for callers that already use it): the name of the game to load from a zip with several."),
       game: z.string().optional().describe("Arcade only: the game id (e.g. pacman) when the zips fit more than one game."),
       replace_existing: z.boolean().default(false).describe("Arcade only: send the .rom again even if /roms/arcade/<game>.rom is already on the card."),
       allow_core_switch: z.boolean().default(false),
       http_port: z.number().int().min(1).max(65535).default(OTA_PORT),
     },
-    async ({ ip, file_path, core: coreId, inner_file, extra_files, game: gameId, replace_existing, allow_core_switch, http_port }) => {
+    async ({ ip, file_path, core: coreId, inner_file, extra_files, zip_entry, game: gameId, replace_existing, allow_core_switch, http_port }) => {
       try {
         const info = await stat(file_path);
         if (!info.isFile() || info.size === 0) throw new Error(`${file_path} is not a non-empty file.`);
@@ -312,7 +313,7 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
               const bytes = f === file_path ? data : new Uint8Array(await readFile(f));
               try { zips.push(readZip(bytes)); } catch (e) { throw new Error(`${path.basename(f)}: ${e instanceof Error ? e.message : e}`); }
             }
-            id = await identifyZip(fileName, zips, { innerFile: inner_file });
+            id = await identifyZip(fileName, zips, { innerFile: inner_file ?? zip_entry, forCore: coreId ? findCore(coreId) : undefined });
           }
           if (id.kind === "arcade") {
             if (coreId) return fail(`${fileName} holds an arcade game, not ${findCore(coreId)?.name ?? coreId}. Call again without core=.`, { ip, file_path });
@@ -324,7 +325,7 @@ export function registerCoreTools(server: McpServer, deps: CoreToolDeps): void {
             return fail(id.reason, {
               ip, file_path, needs_inner_file: true,
               files: id.options.map((o) => ({ inner_file: o.entry, bytes: o.size, systems: o.coreIds })),
-              note: "Ask the user which one, then call again with inner_file=.",
+              note: "Ask the user which one, then call again with inner_file= (zip_entry= works too).",
             });
           }
           const target = await coreForArchived(id, coreId, ip, http_port);

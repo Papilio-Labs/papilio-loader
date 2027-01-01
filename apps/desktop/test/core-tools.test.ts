@@ -185,6 +185,26 @@ describe("core MCP tools", () => {
       expect(board.uploads).toEqual(["/rom-load?name=b.nes&dir=nes"]);
     });
 
+    it("still takes zip_entry (shipped in v0.5.7), by path or by file name", async () => {
+      const board = await fakeCompanion('PAPILIO_CORE id=0x07 name="NES"');
+      const file = await gameFile("coll2.zip", makeZip([{ name: "x/a.nes", data: nes() }, { name: "y/b.nes", data: nes() }]));
+      const byName = await run(board, file, { zip_entry: "b.nes" });
+      expect(byName.body).toMatchObject({ success: true, file: "b.nes" });
+      const byPath = await run(board, file, { zip_entry: "x/a.nes" });
+      expect(byPath.body).toMatchObject({ success: true, file: "a.nes" });
+      expect(board.uploads).toEqual(["/rom-load?name=b.nes&dir=nes", "/rom-load?name=a.nes&dir=nes"]);
+      const missing = await run(board, file, { zip_entry: "nope.nes" });
+      expect(missing.r.isError).toBe(true);
+    });
+
+    it("with core=, loads that system's game from a zip that also holds others", async () => {
+      const board = await fakeCompanion('PAPILIO_CORE id=0x07 name="NES"');
+      const snesLike = new Uint8Array(64 * 1024);
+      const file = await gameFile("mixed.zip", makeZip([{ name: "z.sfc", data: snesLike }, { name: "m.nes", data: nes() }]));
+      const { body } = await run(board, file, { core: "nes" });
+      expect(body).toMatchObject({ success: true, file: "m.nes" });
+    });
+
     it("loads every disk of a multi-disk zip, Disk 1 inserted last", async () => {
       const board = await fakeCompanion('PAPILIO_CORE id=0x04 name="NanoMig"');
       const adf = (n: number) => new Uint8Array(901120).fill(n);

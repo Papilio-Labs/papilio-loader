@@ -41,6 +41,10 @@ import {
   serialPortIdentity,
   type NodeSerialPortInfo,
 } from "./node-serial-adapter.js";
+import { AppSessionManager } from "./app-session.js";
+import { registerCaptureTools, type CaptureToolsOptions } from "./capture-tools.js";
+import { registerAppTools } from "./app-tools.js";
+import { registerAudioTools } from "./audio-tools.js";
 import { registerBoardTools } from "./board-tools.js";
 import { registerCoreTools } from "./core-tools.js";
 import { wifiLogManager, type WifiLogManager } from "./wifi-log.js";
@@ -51,10 +55,15 @@ const DEFAULT_HTTP_PORT = 3232;
 const DEFAULT_APP_ID = "papilio-loader";
 
 export interface McpServerOptions {
+  /** Test hooks for the HDMI capture tools. */
+  capture?: Partial<Pick<CaptureToolsOptions, "obs" | "ffmpeg" | "env">>;
   appDataRoot?: string;
   // WiFi log capture shared by the board tools. Defaults to the process-wide
   // singleton, which the Loader's WiFi log window also uses.
   wifiLog?: WifiLogManager;
+  // USB session with a running Papilio OS app. Defaults to the process-wide manager, so every MCP
+  // client of this Loader sees the same board session.
+  appSessions?: AppSessionManager;
 }
 
 function getDefaultAppDataRoot(): string {
@@ -115,6 +124,45 @@ async function waitForSameBoard(previous: NodeSerialPortInfo, timeoutMs: number)
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
   throw new Error("The selected physical board did not re-enumerate before the reconnect timeout.");
+}
+
+// The Papilio OS app session (app-session.ts). Port selection and board re-discovery reuse the flashing
+// tools' rules: one unambiguous Retrocade console, same physical board after a reset.
+let lastAppPort: NodeSerialPortInfo | null = null;
+export const appSessionManager = new AppSessionManager({
+  selectPort: async (explicitPath) => {
+    const info = await resolvePort(explicitPath);
+    lastAppPort = info;
+    return info;
+  },
+  findSameBoard: async () => {
+    if (!lastAppPort) throw new Error("No board was selected before the reset.");
+    const info = await waitForSameBoard(lastAppPort, 20000);
+    lastAppPort = info;
+    return info;
+  },
+});
+
+// Tools that reset the board or re-enter other firmware: the app session closes its port first and
+// reopens it afterwards (see AppSessionManager.suspendForReset).
+const BOARD_RESET_TOOLS = new Set(["flash_device", "flash_device_ota", "enter_bootloader", "resume_application", "install_core", "load_game"]);
+
+export function releaseSessionAroundResetTools(server: McpServer, sessions: AppSessionManager): void {
+  const original = server.tool.bind(server) as (...args: unknown[]) => unknown;
+  (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
+    const handler = args[args.length - 1];
+    if (typeof args[0] === "string" && BOARD_RESET_TOOLS.has(args[0]) && typeof handler === "function") {
+      args[args.length - 1] = async (...handlerArgs: unknown[]) => {
+        const restore = await sessions.suspendForReset();
+        try {
+          return await (handler as (...a: unknown[]) => unknown)(...handlerArgs);
+        } finally {
+          void restore();
+        }
+      };
+    }
+    return original(...args);
+  };
 }
 
 function md5(data: Uint8Array): Uint8Array {
@@ -398,6 +446,8 @@ function createNodePoster() {
 export function createServer(options: McpServerOptions = {}): McpServer {
   const appDataDirectory = getAppDataDirectory(options.appDataRoot ?? getDefaultAppDataRoot());
   const server = new McpServer({ name: "papilio-loader", version: "0.5.7" });
+  const appSessions = options.appSessions ?? appSessionManager;
+  releaseSessionAroundResetTools(server, appSessions);
 
   server.tool("list_serial_ports", "List serial ports and USB identity metadata. Interface 0 is the RetroCade USB console.", {}, async () => {
     return textResult(await NodeSerialAdapter.listPorts());
@@ -933,6 +983,10 @@ export function createServer(options: McpServerOptions = {}): McpServer {
 
   registerBoardTools(server, options.wifiLog ?? wifiLogManager);
   registerCoreTools(server, { poster: createNodePoster() });
+  // before registerAppTools: its generated tools skip names that are taken, so `audio capture` becomes audio_capture_cmd
+  registerAudioTools(server, { manager: appSessions });
+  registerAppTools(server, { manager: appSessions });
+  registerCaptureTools(server, { settingsFile: path.join(appDataDirectory, "capture-settings.json"), ...options.capture });
 
   return server;
 }

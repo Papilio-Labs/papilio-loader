@@ -185,6 +185,53 @@
       "preinstall": true
     },
     {
+      "id": "gameboy",
+      "name": "Game Boy / Game Boy Color",
+      "repo": "Papilio-Retrocade/open-pocket-gbc",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "gb_retrocade\\.bin$",
+      "companion": { "coreId": 0, "xmlName": "GameBoy" },
+      "romDir": "gameboy",
+      "games": [
+        { "ext": ["gb", "gbc"], "kind": "cartridge", "label": "Cartridge" }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
+      "id": "atari800",
+      "name": "Atari 800XL",
+      "repo": "Papilio-Retrocade/Atari800Nano",
+      "tagPattern": "-retrocade$",
+      "assetPattern": "atari800-retrocade\\.bin$",
+      "companion": { "coreId": 0, "xmlName": "Atari800" },
+      "romDir": "atari800",
+      "games": [
+        { "ext": ["atr", "xfd"], "kind": "floppy", "label": "Disk image" },
+        { "ext": ["xex"], "kind": "program", "label": "XEX program" },
+        { "ext": ["car", "rom"], "kind": "cartridge", "label": "Cartridge" }
+      ],
+      "bios": [],
+      "license": "Non-commercial (Mark Watson, Atari800Core)",
+      "preinstall": false
+    },
+    {
+      "id": "sega8",
+      "name": "Game Gear / Master System",
+      "repo": "Papilio-Retrocade/PCENano",
+      "tagPattern": "^sega8-v[0-9.]+$",
+      "assetPattern": "sega8_retrocade\\.bin$",
+      "companion": { "coreId": 0, "xmlName": "Sega 8-bit" },
+      "romDir": "gamegear",
+      "games": [
+        { "ext": ["gg"], "kind": "cartridge", "label": "Game Gear cartridge" }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
       "id": "nes",
       "name": "Nintendo (NES)",
       "repo": "Papilio-Retrocade/nestang",

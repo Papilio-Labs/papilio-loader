@@ -63,6 +63,14 @@ staples, and then checks the result with `codesign`, `spctl` and
 `stapler validate`. Without all of them, the app gets an ad-hoc signature (so it still
 launches on Apple Silicon) and the file name says `-unsigned`.
 
+Unsigned builds turn the hardened runtime off (`-c.mac.hardenedRuntime=false`).
+An ad-hoc signature has no Team ID, so with the runtime on, library validation
+rejects Electron Framework and the app quits as soon as it opens (seen in 0.5.7
+on an Intel MacBook Pro, macOS 12.4). For unsigned macOS builds CI checks that
+`codesign -dvv` no longer shows the `runtime` flag, then starts the packaged app
+and fails if it exits within 10 seconds. Signed and notarized builds keep the
+hardened runtime.
+
 ### Windows
 
 Unsigned, as before. SmartScreen shows "Windows protected your PC" on first
@@ -99,6 +107,7 @@ version without losing saved files.
 
 ## Known gaps
 
-- `apps/desktop/build/icon.icns` is a small placeholder; macOS needs a proper
-  icon set (512 and 1024 px) before a public Mac release.
+- The app icon is made from a 512 px logo, so the 1024 px Mac size is scaled
+  up. Replace `apps/desktop/icon-source/papilio-logo.png` with a larger one and
+  run `python3 apps/desktop/scripts/make-icons.py` to sharpen it.
 - No auto-update, Homebrew, WinGet, Flatpak or ARM Linux/Windows builds yet.
