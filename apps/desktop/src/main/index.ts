@@ -37,12 +37,22 @@ const GITHUB_RELEASE_API = "https://api.github.com/repos/Papilio-Retrocade/FPGA-
 // resourcesPath/web when packaged instead of alongside dist/ like in dev.
 const WEB_ROOT = app.isPackaged ? path.join(process.resourcesPath, "web") : path.join(__dirname, "../../../web");
 
-// build/tray.png is only used by electron-builder to fill electron-builder.yml's
-// icon fields at pack time — it isn't bundled into dist/ automatically, so it's
-// shipped via extraResources (see electron-builder.yml) and read back here.
+// Icons come from scripts/make-icons.py. build/ isn't bundled into dist/, so the
+// ones needed at runtime ship via extraResources (see electron-builder.yml).
+// macOS recolors a file named *Template for light and dark menu bars. Windows
+// and macOS pick the @Nx variant next to the file that fits the display scale.
+const TRAY_ICON_FILE =
+  process.platform === "darwin" ? "trayTemplate.png" : process.platform === "linux" ? "tray-linux.png" : "tray.png";
 const TRAY_ICON_PATH = app.isPackaged
-  ? path.join(process.resourcesPath, "icons/tray.png")
-  : path.join(__dirname, "../../build/tray.png");
+  ? path.join(process.resourcesPath, "icons", TRAY_ICON_FILE)
+  : path.join(__dirname, "../../build/tray", TRAY_ICON_FILE);
+
+// Windows and macOS take the window icon from the packaged app itself. Linux
+// needs it set on each window.
+const WINDOW_ICON =
+  process.platform === "linux"
+    ? { icon: app.isPackaged ? path.join(process.resourcesPath, "icons/window.png") : path.join(__dirname, "../../build/icons/256x256.png") }
+    : {};
 
 function resolveExternalUrl(targetUrl: string): string | null {
   let parsed: URL;
@@ -84,6 +94,7 @@ function createWindow(): void {
     width: 1200,
     height: 900,
     title: "Papilio Loader",
+    ...WINDOW_ICON,
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,
@@ -132,6 +143,7 @@ async function showWifiLogWindow(): Promise<void> {
     width: 1000,
     height: 680,
     title: "Papilio Loader - WiFi Log",
+    ...WINDOW_ICON,
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,
@@ -265,9 +277,6 @@ function wireIpc(): void {
 }
 
 function createTray(): void {
-  // build/tray.png is a generated placeholder "brand dot" (see
-  // scripts/generate-placeholder-icons.mjs) — swap in a real Papilio logo
-  // asset and re-run that script once one exists.
   const icon = nativeImage.createFromPath(TRAY_ICON_PATH);
   tray = new Tray(icon);
   tray.setToolTip(`Papilio Loader — MCP server on http://127.0.0.1:${MCP_HTTP_PORT}/mcp`);

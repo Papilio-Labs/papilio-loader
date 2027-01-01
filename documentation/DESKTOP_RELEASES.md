@@ -99,6 +99,7 @@ version without losing saved files.
 
 ## Known gaps
 
-- `apps/desktop/build/icon.icns` is a small placeholder; macOS needs a proper
-  icon set (512 and 1024 px) before a public Mac release.
+- The app icon is made from a 512 px logo, so the 1024 px Mac size is scaled
+  up. Replace `apps/desktop/icon-source/papilio-logo.png` with a larger one and
+  run `python3 apps/desktop/scripts/make-icons.py` to sharpen it.
 - No auto-update, Homebrew, WinGet, Flatpak or ARM Linux/Windows builds yet.
