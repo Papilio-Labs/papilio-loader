@@ -217,6 +217,21 @@
       "preinstall": false
     },
     {
+      "id": "sega8",
+      "name": "Game Gear / Master System",
+      "repo": "Papilio-Retrocade/PCENano",
+      "tagPattern": "^sega8-v[0-9.]+$",
+      "assetPattern": "sega8_retrocade\\.bin$",
+      "companion": { "coreId": 0, "xmlName": "Sega 8-bit" },
+      "romDir": "gamegear",
+      "games": [
+        { "ext": ["gg"], "kind": "cartridge", "label": "Game Gear cartridge" }
+      ],
+      "bios": [],
+      "license": "GPL-3.0",
+      "preinstall": true
+    },
+    {
       "id": "nes",
       "name": "Nintendo (NES)",
       "repo": "Papilio-Retrocade/nestang",
