@@ -5864,7 +5864,19 @@ var cores_default = {
       ],
       bios: [],
       license: "GPL-3.0",
-      preinstall: true
+      preinstall: true,
+      variantLabel: "SDRAM",
+      variants: [
+        {
+          id: "nesddr3",
+          label: "DDR3 (test version)",
+          tagPattern: "-ddr3(-|$)",
+          assetPattern: "nes_ddr3\\.bin$",
+          xmlName: "NES-DDR3",
+          coreId: 0,
+          note: "Test version: runs from the Tang module's DDR3 memory instead of the SDRAM chip. Same games, same menu. If a game hangs, glitches or sounds wrong, try it on the SDRAM version too and tell us at community.papilioworks.com."
+        }
+      ]
     },
     {
       id: "arcade",
@@ -7504,7 +7516,7 @@ function coreVersions(core) {
     name: `${core.name}, ${v.label}`,
     tagPattern: v.tagPattern,
     assetPattern: v.assetPattern,
-    companion: { coreId: core.companion.coreId, xmlName: v.xmlName },
+    companion: { coreId: v.coreId ?? core.companion.coreId, xmlName: v.xmlName },
     preinstall: false,
     variantLabel: v.label,
     variantOf: core.id,

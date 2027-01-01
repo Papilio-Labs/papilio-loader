@@ -108,7 +108,19 @@ describe("core versions (SDRAM or DDR3)", () => {
   it("keeps the main entry first and the default", () => {
     expect(coreVersions(snes).map((c) => c.id)).toEqual(["snes", "snesddr3"]);
     expect(ddr3).toMatchObject({ variantOf: "snes", romDir: "snes", preinstall: false });
-    expect(coreVersions(findCore("nes")!).length).toBe(1);
+    expect(coreVersions(findCore("nes")!).map((c) => c.id)).toEqual(["nes", "nesddr3"]);
+    expect(coreVersions(findCore("c64")!).length).toBe(1);
+  });
+
+  it("NES DDR3 reports core id 0 with its own menu name, the SDRAM version keeps id 7", () => {
+    const nes = findCore("nes")!, nesddr3 = findCore("nesddr3")!;
+    expect(nes.companion).toEqual({ coreId: 7, xmlName: null });
+    expect(nesddr3.companion).toEqual({ coreId: 0, xmlName: "NES-DDR3" });
+    expect(matchRunningCore({ coreId: 0, name: "NES-DDR3" })?.id).toBe("nesddr3");
+    expect(new RegExp(nesddr3.tagPattern).test("v0.2.0-ddr3-beta.1")).toBe(true);
+    expect(new RegExp(nes.tagPattern).test("v0.2.0-ddr3-beta.1")).toBe(false);
+    expect(new RegExp(nesddr3.assetPattern).test("nes_ddr3.bin")).toBe(true);
+    expect(new RegExp(nes.assetPattern).test("nes_ddr3.bin")).toBe(false);
   });
 
   it("never lets a release of one version count as the other", () => {

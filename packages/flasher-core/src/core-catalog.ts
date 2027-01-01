@@ -55,6 +55,8 @@ export interface CoreVariant {
   assetPattern: string;
   /** Name in its menu XML: must differ from the main version, or the two can't be told apart on a board. */
   xmlName: string;
+  /** Companion core id of this version when it differs from the main version (a build with an XML menu reports 0). */
+  coreId?: number;
   /** Shown while this version is chosen. */
   note?: string;
 }
@@ -133,7 +135,7 @@ export function coreVersions(core: CoreEntry): CoreEntry[] {
     name: `${core.name}, ${v.label}`,
     tagPattern: v.tagPattern,
     assetPattern: v.assetPattern,
-    companion: { coreId: core.companion.coreId, xmlName: v.xmlName },
+    companion: { coreId: v.coreId ?? core.companion.coreId, xmlName: v.xmlName },
     preinstall: false,
     variantLabel: v.label,
     variantOf: core.id,
