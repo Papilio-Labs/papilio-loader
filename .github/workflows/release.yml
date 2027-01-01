@@ -163,7 +163,10 @@ jobs:
           else
             # Ad-hoc signature so the app still launches on Apple Silicon.
             # These DMGs are test builds: Gatekeeper warns on first open.
-            echo 'args=-c.mac.identity=- -c.mac.artifactName=Papilio-Loader-${version}-mac-${arch}-unsigned.${ext} -c.dmg.artifactName=Papilio-Loader-${version}-mac-${arch}-unsigned.${ext}' >> "$GITHUB_OUTPUT"
+            # Hardened runtime is off here: with no Team ID, library
+            # validation rejects Electron Framework and the app quits at
+            # launch (seen on an Intel Mac, macOS 12.4).
+            echo 'args=-c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.artifactName=Papilio-Loader-${version}-mac-${arch}-unsigned.${ext} -c.dmg.artifactName=Papilio-Loader-${version}-mac-${arch}-unsigned.${ext}' >> "$GITHUB_OUTPUT"
             echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "::warning::macOS build is unsigned (no Apple signing secrets for this run)"
           fi
@@ -214,6 +217,35 @@ jobs:
             spctl --assess --type execute --verbose "$app"
             # electron-builder notarizes and staples the .app, not the DMG.
             xcrun stapler validate "$app"
+          else
+            # Unsigned test build: the hardened runtime flag must be gone,
+            # or the app quits at launch (no Team ID, library validation).
+            flags=$(codesign -dvv "$app" 2>&1 | grep -E '^CodeDirectory' || true)
+            echo "$flags"
+            if echo "$flags" | grep -q 'runtime'; then
+              echo "::error::Unsigned app still has the hardened runtime flag"
+              exit 1
+            fi
+          fi
+
+      - name: Launch smoke test (unsigned macOS app)
+        if: runner.os == 'macOS' && steps.macsign.outputs.signed != 'true'
+        shell: bash
+        working-directory: apps/desktop/release
+        run: |
+          set -euo pipefail
+          app=$(find . -maxdepth 2 -name "Papilio Loader.app" -type d | head -1)
+          exe="$app/Contents/MacOS/Papilio Loader"
+          "$exe" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          pid=$!
+          sleep 10
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "App still running after 10 s (pid $pid)"
+            kill "$pid" || true
+          else
+            echo "::error::App exited within 10 s of launch"
+            cat "$RUNNER_TEMP/launch.log" || true
+            exit 1
           fi
 
       - name: List packaged files
