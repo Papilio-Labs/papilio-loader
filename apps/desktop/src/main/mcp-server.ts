@@ -445,7 +445,7 @@ function createNodePoster() {
 
 export function createServer(options: McpServerOptions = {}): McpServer {
   const appDataDirectory = getAppDataDirectory(options.appDataRoot ?? getDefaultAppDataRoot());
-  const server = new McpServer({ name: "papilio-loader", version: "0.5.7" });
+  const server = new McpServer({ name: "papilio-loader", version: "0.5.8" });
   const appSessions = options.appSessions ?? appSessionManager;
   releaseSessionAroundResetTools(server, appSessions);
 
