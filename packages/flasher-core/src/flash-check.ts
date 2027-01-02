@@ -113,6 +113,10 @@ export function classifySlot(slot: RomSlot, span: Uint8Array): SlotState {
   for (const size of [...slot.sizes].sort((a, b) => b - a)) {
     if (size > span.length) continue;
     const data = span.subarray(0, size);
+    // A slot that holds two copies of a small ROM: if the second one is blank, the pair still
+    // passes the Kickstart checksum as one big ROM (0xFFFFFFFF words don't change the sum).
+    const small = Object.keys(slot.copies ?? {}).map(Number).find((s) => s < size);
+    if (small !== undefined && allErased(data.subarray(small))) continue;
     const id = identifyRom("", data);
     if (!id) continue;
     if (id.slotIds.includes(slot.id)) {

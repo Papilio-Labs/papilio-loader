@@ -80,7 +80,8 @@ export function kickstartChecksumOk(data: Uint8Array): boolean {
   let total = 0;
   for (let i = 0; i < data.length; i += 4) {
     total += v.getUint32(i, false);
-    if (total > 0xffffffff) total = (total & 0xffffffff) + 1;
+    // Carry: same as (total mod 2^32) + 1. Not with `&`, which gives a signed number in JavaScript.
+    if (total > 0xffffffff) total -= 0xffffffff;
   }
   return total === 0xffffffff;
 }
