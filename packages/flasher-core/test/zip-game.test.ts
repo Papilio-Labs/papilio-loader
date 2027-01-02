@@ -1,5 +1,6 @@
 // Every byte below is made up (seeded noise, zeros, fake headers); no ROM data is used or stored here.
 import { describe, it, expect, vi } from "vitest";
+import { fakeKickstart as kick } from "./fake-kickstart.js";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import {
   ARCADE_RECIPES,
@@ -75,16 +76,6 @@ function snesRom(size = 64 * KB): Uint8Array {
   const body = new Uint8Array(size);
   body[0x7fc0 + 0x1c] = 0x34; body[0x7fc0 + 0x1d] = 0x12; body[0x7fc0 + 0x1e] = 0xcb; body[0x7fc0 + 0x1f] = 0xed;
   return body;
-}
-function kick(size: number, major: number, rev: number): Uint8Array {
-  const d = new Uint8Array(size);
-  for (let i = 0; i < size - 4; i++) d[i] = (i * 31 + 7) & 0xff;
-  const v = new DataView(d.buffer);
-  v.setUint16(12, major); v.setUint16(14, rev);
-  let t = 0;
-  for (let i = 0; i < size - 4; i += 4) { t += v.getUint32(i); if (t > 0xffffffff) t = (t & 0xffffffff) + 1; }
-  v.setUint32(size - 4, (0xffffffff - t) >>> 0);
-  return d;
 }
 const adf = (seed: number) => noise(seed, 901120);
 

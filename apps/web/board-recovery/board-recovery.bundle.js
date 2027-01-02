@@ -10173,7 +10173,7 @@ function kickstartChecksumOk(data) {
   for (let i = 0; i < data.length; i += 4) {
     total += v.getUint32(i, false);
     if (total > 4294967295)
-      total = (total & 4294967295) + 1;
+      total -= 4294967295;
   }
   return total === 4294967295;
 }
@@ -10439,6 +10439,9 @@ function classifySlot(slot, span) {
     if (size > span.length)
       continue;
     const data = span.subarray(0, size);
+    const small = Object.keys(slot.copies ?? {}).map(Number).find((s) => s < size);
+    if (small !== void 0 && allErased(data.subarray(small)))
+      continue;
     const id = identifyRom("", data);
     if (!id)
       continue;

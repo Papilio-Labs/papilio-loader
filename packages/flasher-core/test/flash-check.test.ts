@@ -4,19 +4,10 @@ import {
   type FlashReader,
 } from "../src/flash-check.js";
 import { findSlot, macPlusChecksum } from "../src/system-roms.js";
+import { fakeKickstart as kick } from "./fake-kickstart.js";
 
 const KB = 1024;
 
-function kick(size: number, major: number, rev: number): Uint8Array {
-  const d = new Uint8Array(size);
-  for (let i = 0; i < size - 4; i++) d[i] = (i * 31 + 7) & 0xff;
-  const v = new DataView(d.buffer);
-  v.setUint16(12, major); v.setUint16(14, rev);
-  let t = 0;
-  for (let i = 0; i < size - 4; i += 4) { t += v.getUint32(i); if (t > 0xffffffff) t = (t & 0xffffffff) + 1; }
-  v.setUint32(size - 4, (0xffffffff - t) >>> 0);
-  return d;
-}
 function macV3(): Uint8Array {
   const d = new Uint8Array(128 * KB);
   const v = new DataView(d.buffer);
@@ -84,11 +75,25 @@ describe("checkFlashSlots", () => {
     expect(missingSlots(res).map((s) => s.slot.id)).toContain("ks32");
   });
 
-  it("calls a Kickstart 1.3 with a bad second copy damaged", async () => {
+  it("calls a 256 KB Kickstart 1.3 damaged when its second copy is blank or different", async () => {
+    const k13 = kick(256 * KB, 34, 5);
+    const ks13 = async (second?: Uint8Array) => {
+      const b = fakeBoard();
+      b.flash.set(k13, 0x700000);
+      if (second) b.flash.set(second, 0x740000);
+      return (await checkFlashSlots(b.read)).slots.find((s) => s.slot.id === "ks13")!;
+    };
+    // Blank flash adds nothing to the checksum, so the pair would also pass as one 512 KB ROM.
+    expect(await ks13()).toMatchObject({ status: "damaged", detail: expect.stringMatching(/1\.3.*second copy at 0x740000/) });
+    expect((await ks13(new Uint8Array(256 * KB).fill(7))).status).toBe("damaged");
+    expect((await ks13(k13)).status).toBe("installed");
+  });
+
+  it("accepts a 512 KB Kickstart 1.3 (HDD boot), which has no second copy", async () => {
     const b = fakeBoard();
-    b.flash.set(kick(256 * KB, 34, 5), 0x700000);
+    b.flash.set(kick(512 * KB, 34, 5), 0x700000);
     const res = await checkFlashSlots(b.read);
-    expect(res.slots.find((s) => s.slot.id === "ks13")?.status).toBe("damaged");
+    expect(res.slots.find((s) => s.slot.id === "ks13")?.status).toBe("installed");
   });
 
   it("checks everything an older loader allows and marks the TOS slots unreadable", async () => {

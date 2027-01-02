@@ -1,17 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { identifyRom, planRomFolder, type ScannedFile } from "../src/rom-detect.js";
 import { macPlusChecksum } from "../src/system-roms.js";
+import { fakeKickstart as kick } from "./fake-kickstart.js";
 
-function kick(size: number, major: number, rev: number): Uint8Array {
-  const d = new Uint8Array(size);
-  for (let i = 0; i < size - 4; i++) d[i] = (i * 31 + 7) & 0xff;
-  const v = new DataView(d.buffer);
-  v.setUint16(12, major); v.setUint16(14, rev);
-  let t = 0;
-  for (let i = 0; i < size - 4; i += 4) { t += v.getUint32(i); if (t > 0xffffffff) t = (t & 0xffffffff) + 1; }
-  v.setUint32(size - 4, (0xffffffff - t) >>> 0);
-  return d;
-}
 function mac(sum?: number): Uint8Array {
   const d = new Uint8Array(128 * 1024);
   const v = new DataView(d.buffer);

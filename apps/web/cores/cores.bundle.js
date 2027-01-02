@@ -5350,7 +5350,7 @@ function kickstartChecksumOk(data) {
   for (let i = 0; i < data.length; i += 4) {
     total += v.getUint32(i, false);
     if (total > 4294967295)
-      total = (total & 4294967295) + 1;
+      total -= 4294967295;
   }
   return total === 4294967295;
 }

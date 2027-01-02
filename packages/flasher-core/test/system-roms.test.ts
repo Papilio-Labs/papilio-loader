@@ -1,18 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { SYSTEM_ROM_SLOTS, findSlot, checkSystemRom, kickstartChecksumOk, macPlusChecksum, writeFlashOta, loaderCanWrite } from "../src/system-roms.js";
 import type { OtaPoster } from "../src/ota.js";
+import { fakeKickstart } from "./fake-kickstart.js";
 
-// A fake Kickstart: random body, last word chosen so the end-around-carry sum is 0xFFFFFFFF.
-function fakeKickstart(size: number): Uint8Array {
-  const d = new Uint8Array(size);
-  for (let i = 0; i < size - 4; i++) d[i] = (i * 31 + 7) & 0xff;
-  const v = new DataView(d.buffer);
-  let total = 0;
-  for (let i = 0; i < size - 4; i += 4) { total += v.getUint32(i); if (total > 0xffffffff) total = (total & 0xffffffff) + 1; }
-  let last = (0xffffffff - total) >>> 0;
-  v.setUint32(size - 4, last);
-  return d;
-}
 function fakeMacRom(): Uint8Array {
   const d = new Uint8Array(128 * 1024);
   for (let i = 4; i < d.length; i++) d[i] = (i * 13) & 0xff;
@@ -43,6 +33,19 @@ describe("slot table", () => {
       expect(s.addr % 0x1000).toBe(0);
       expect(s.addr).toBeGreaterThanOrEqual(0x100000);
       expect(s.addr + Math.max(...s.sizes)).toBeLessThanOrEqual(0x800000);
+    }
+  });
+});
+
+describe("kickstartChecksumOk", () => {
+  it("accepts valid ROMs whatever their contents, and rejects a changed byte", () => {
+    for (let seed = 0; seed < 32; seed++) {
+      for (const size of [256 * 1024, 512 * 1024]) {
+        const rom = fakeKickstart(size, 40, 63, seed);
+        expect(kickstartChecksumOk(rom), `seed ${seed}, ${size} bytes`).toBe(true);
+        rom[1000] ^= 0x80;
+        expect(kickstartChecksumOk(rom), `seed ${seed}, ${size} bytes, one bit changed`).toBe(false);
+      }
     }
   });
 });
