@@ -10006,8 +10006,11 @@ var CANDIDATE_SIZES = /* @__PURE__ */ new Set([16 * KB2, 32 * KB2, 128 * KB2, 19
 var KB3 = 1024;
 var MAC_FLOPPY_SIZES = /* @__PURE__ */ new Set([400 * KB3, 800 * KB3]);
 
-// ../../packages/flasher-core/dist/game-zip.js
-var MAX_ZIP_GAME_BYTES = 64 * 1024 * 1024;
+// ../../packages/flasher-core/dist/zip-game.js
+var MB = 1024 * 1024;
+var MAX_ZIP_FILE_BYTES = 64 * MB;
+var MAX_ZIP_TOTAL_BYTES = 256 * MB;
+var collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 // ../../packages/loader-ui/src/dom.js
 function makeLogger(logEl) {
